@@ -158,8 +158,8 @@ extension ClipboardCardView {
             }
         } else {
             // ── 普通文本（含代码）：▄▀ ListRenderEngine 缓存优先
-            if let richPreviewText {
-                Text(richPreviewText)
+            if let renderedRichText = (searchHighlight.isEmpty ? (richPreviewText ?? ListRenderEngine.shared.cachedText(for: item.id)) : nil) {
+                Text(renderedRichText)
                     .lineSpacing(3)
                     .lineLimit(8)
                     .multilineTextAlignment(.leading)
@@ -231,6 +231,11 @@ extension ClipboardCardView {
 
     @MainActor
     func refreshRichPreviewText() async {
+        guard searchHighlight.isEmpty else {
+            richPreviewText = nil
+            return
+        }
+
         richPreviewText = ListRenderEngine.shared.cachedText(for: item.id)
 
         guard richPreviewText == nil else {

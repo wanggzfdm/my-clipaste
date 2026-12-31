@@ -123,11 +123,10 @@ extension StorageManager {
         }.value
     }
     func touchSyncAnchor() async throws { try await storeActor.touchSyncAnchor() }
-    func repairDuplicateRecords() async -> Int {
-        let container = self.container
+    func repairDuplicateRecords() async -> (repaired: Int, succeeded: Bool) {
+        let actor = self.storeActor
         return await Task.detached(priority: .utility) {
-            let actor = ClipboardStoreActor(modelContainer: container)
-            return await actor.repairDuplicateRecords()
+            await actor.repairDuplicateRecords()
         }.value
     }
     func repairOversizedInlineTextRecords() async -> Int {

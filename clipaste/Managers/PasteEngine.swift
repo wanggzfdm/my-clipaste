@@ -1,6 +1,7 @@
 import AppKit
 import ApplicationServices
 import Foundation
+import ImageIO
 import UniformTypeIdentifiers
 
 @MainActor
@@ -114,23 +115,61 @@ final class PasteEngine {
             return .fileURL(URL(fileURLWithPath: plainText))
         case .image:
             let imageData = await StorageManager.shared.loadImageData(id: recordID)
-            let previewData = await StorageManager.shared.loadPreviewImageData(id: recordID)
+            let resolvedData: Data?
+            if let imageData {
+                resolvedData = imageData
+            } else {
+                resolvedData = await StorageManager.shared.loadPreviewImageData(id: recordID)
+            }
 
-            guard let data = imageData ?? previewData else {
+            guard let data = resolvedData else {
                 return nil
             }
 
-            return .image(data, detectImageFormat(for: data))
+            return makeImagePastePayload(from: data)
         }
     }
 
     nonisolated
-    private static func detectImageFormat(for data: Data) -> ImageFormat {
-        if data.starts(with: [0x89, 0x50, 0x4E, 0x47]) {
-            return .png
+    private static func makeImagePastePayload(from data: Data) -> PastePayload? {
+        let detectedType: UTType? = {
+            guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+                  let typeIdentifier = CGImageSourceGetType(source) as String? else {
+                return nil
+            }
+            return UTType(typeIdentifier)
+        }()
+
+        if let detectedType {
+            if detectedType.conforms(to: .png) {
+                return .image(data, .png)
+            }
+            if detectedType.conforms(to: .jpeg) {
+                return .image(data, .jpeg)
+            }
+            if detectedType.conforms(to: .tiff) {
+                return .image(data, .tiff)
+            }
+            if detectedType.conforms(to: .gif) {
+                return .image(data, .gif)
+            }
+        } else if data.starts(with: [0x89, 0x50, 0x4E, 0x47]) {
+            return .image(data, .png)
         }
 
-        return .tiff
+        // HEIC/WebP/BMP 等格式转码为标准 PNG，避免错误标记为 public.tiff 导致目标应用无法粘贴。
+        if let source = CGImageSourceCreateWithData(data as CFData, nil),
+           let cgImage = CGImageSourceCreateImageAtIndex(source, 0, nil) {
+            let outputData = NSMutableData()
+            if let destination = CGImageDestinationCreateWithData(outputData, UTType.png.identifier as CFString, 1, nil) {
+                CGImageDestinationAddImage(destination, cgImage, nil)
+                if CGImageDestinationFinalize(destination) {
+                    return .image(outputData as Data, .png)
+                }
+            }
+        }
+
+        return .image(data, .tiff)
     }
 
     private func writeTextPayload(text: String, richTextArchive: ClipboardRichTextArchive?) -> Bool {
@@ -155,41 +194,59 @@ final class PasteEngine {
     /// 将图片格式转换后写入系统剪贴板（PNG / TIFF / JPG）
     func convertImageAndCopyToClipboard(item: ClipboardItem, targetFormat: String) {
         guard item.contentType == .image else { return }
+        let itemID = item.id
 
-        Task {
-            let imageData = await StorageManager.shared.loadImageData(id: item.id)
-            let previewData = await StorageManager.shared.loadPreviewImageData(id: item.id)
+        Task { @MainActor in
+            let converted: (data: Data, typeIdentifier: String)? = await Task.detached(priority: .userInitiated) {
+                let imageData = await StorageManager.shared.loadImageData(id: itemID)
+                let sourceData: Data?
+                if let imageData {
+                    sourceData = imageData
+                } else {
+                    sourceData = await StorageManager.shared.loadPreviewImageData(id: itemID)
+                }
 
-            guard let sourceData = imageData ?? previewData,
-                  let originalImage = NSImage(data: sourceData),
-                  let tiffRepresentation = originalImage.tiffRepresentation,
-                  let bitmapImageRep = NSBitmapImageRep(data: tiffRepresentation) else {
-                return
-            }
+                guard let sourceData,
+                      let source = CGImageSourceCreateWithData(sourceData as CFData, nil),
+                      let cgImage = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
+                    return nil
+                }
 
-            let convertedData: Data?
-            let pbType: NSPasteboard.PasteboardType
+                let outputData = NSMutableData()
+                let utType: UTType
+                let options: CFDictionary
+                switch targetFormat {
+                case "TIFF":
+                    utType = .tiff
+                    options = [:] as CFDictionary
+                case "JPG":
+                    utType = .jpeg
+                    options = [kCGImageDestinationLossyCompressionQuality: 0.8] as CFDictionary
+                default:
+                    utType = .png
+                    options = [:] as CFDictionary
+                }
 
-            switch targetFormat {
-            case "PNG":
-                convertedData = bitmapImageRep.representation(using: .png, properties: [:])
-                pbType = .png
-            case "TIFF":
-                convertedData = tiffRepresentation
-                pbType = .tiff
-            case "JPG":
-                convertedData = bitmapImageRep.representation(using: .jpeg, properties: [.compressionFactor: 0.8])
-                pbType = NSPasteboard.PasteboardType("public.jpeg")
-            default:
-                convertedData = bitmapImageRep.representation(using: .png, properties: [:])
-                pbType = .png
-            }
+                guard let destination = CGImageDestinationCreateWithData(
+                    outputData,
+                    utType.identifier as CFString,
+                    1,
+                    nil
+                ) else {
+                    return nil
+                }
+                CGImageDestinationAddImage(destination, cgImage, options)
+                guard CGImageDestinationFinalize(destination) else {
+                    return nil
+                }
 
-            guard let finalData = convertedData else { return }
+                return (outputData as Data, utType.identifier)
+            }.value
 
+            guard let converted else { return }
             ClipboardMonitor.shared.isIgnoredNextChange = true
             pasteboard.clearContents()
-            pasteboard.setData(finalData, forType: pbType)
+            pasteboard.setData(converted.data, forType: NSPasteboard.PasteboardType(converted.typeIdentifier))
         }
     }
 }
@@ -202,14 +259,20 @@ private enum PastePayload: Sendable {
 
 private enum ImageFormat: Sendable {
     case png
+    case jpeg
     case tiff
+    case gif
 
     var pasteboardType: NSPasteboard.PasteboardType {
         switch self {
         case .png:
             return .png
+        case .jpeg:
+            return NSPasteboard.PasteboardType("public.jpeg")
         case .tiff:
             return .tiff
+        case .gif:
+            return NSPasteboard.PasteboardType("com.compuserve.gif")
         }
     }
 }

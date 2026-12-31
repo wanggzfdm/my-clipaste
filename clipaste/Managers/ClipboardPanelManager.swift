@@ -28,6 +28,7 @@ class ClipboardPanelManager {
 
     /// Indicates whether the panel is currently visible to the user.
     var isVisible: Bool = false
+    var presentationGeneration: UInt = 0
 
     /// 面板正在显示模态对话框（如 .alert）时，阻止外部点击隐藏面板。
     /// 由 View 层在弹出/收起对话框时设置。

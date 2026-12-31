@@ -47,7 +47,7 @@ extension MigrationManager {
         }
 
         let titleCandidates = ["ZTITLE", "ZNAME", "ZLABEL", "ZDISPLAYNAME", "ZTAG"]
-        let columnLookup = Dictionary(uniqueKeysWithValues: availableColumns.map { ($0.uppercased(), $0) })
+        let columnLookup = Dictionary(availableColumns.map { ($0.uppercased(), $0) }, uniquingKeysWith: { first, _ in first })
 
         for candidate in titleCandidates {
             if let resolvedColumn = columnLookup[candidate] {

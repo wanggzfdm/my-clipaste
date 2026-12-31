@@ -87,6 +87,53 @@ enum ClipboardRecordMigrationPlan: SchemaMigrationPlan {
         return lhs.id.uuidString < rhs.id.uuidString
     }
 
+    nonisolated private static func mergeV1(
+        _ loser: ClipboardRecordSchemaV1.ClipboardRecord,
+        into winner: ClipboardRecordSchemaV1.ClipboardRecord
+    ) {
+        winner.timestamp = max(winner.timestamp, loser.timestamp)
+        winner.isPinned = winner.isPinned || loser.isPinned
+
+        if winner.plainText == nil, loser.plainText != nil {
+            winner.plainText = loser.plainText
+            winner.fullTextData = loser.fullTextData
+            winner.isPlainTextTruncated = loser.isPlainTextTruncated
+        } else if winner.fullTextData == nil, let loserFullTextData = loser.fullTextData {
+            winner.fullTextData = loserFullTextData
+            winner.isPlainTextTruncated = false
+        }
+
+        winner.previewImageData = winner.previewImageData ?? loser.previewImageData
+        winner.imageData = winner.imageData ?? loser.imageData
+        winner.imageUTType = winner.imageUTType ?? loser.imageUTType
+        winner.imageByteCount = winner.imageByteCount ?? loser.imageByteCount
+        winner.imagePixelWidth = winner.imagePixelWidth ?? loser.imagePixelWidth
+        winner.imagePixelHeight = winner.imagePixelHeight ?? loser.imagePixelHeight
+        winner.appBundleID = winner.appBundleID ?? loser.appBundleID
+        winner.appLocalizedName = winner.appLocalizedName ?? loser.appLocalizedName
+        winner.appIconDominantColorHex = winner.appIconDominantColorHex ?? loser.appIconDominantColorHex
+        winner.appIconData = winner.appIconData ?? loser.appIconData
+        winner.customTitle = winner.customTitle ?? loser.customTitle
+        winner.linkTitle = winner.linkTitle ?? loser.linkTitle
+        winner.linkIconData = winner.linkIconData ?? loser.linkIconData
+        winner.rtfData = winner.rtfData ?? loser.rtfData
+        winner.richTextArchiveData = winner.richTextArchiveData ?? loser.richTextArchiveData
+
+        var mergedGroupIDs = normalizedGroupIDs(
+            primaryGroupID: winner.groupId,
+            groupIdsRaw: winner.groupIdsRaw
+        )
+        let loserGroupIDs = normalizedGroupIDs(
+            primaryGroupID: loser.groupId,
+            groupIdsRaw: loser.groupIdsRaw
+        )
+        for groupID in loserGroupIDs where mergedGroupIDs.contains(groupID) == false {
+            mergedGroupIDs.append(groupID)
+        }
+        winner.groupId = mergedGroupIDs.first
+        winner.groupIdsRaw = encodedGroupIDs(mergedGroupIDs)
+    }
+
     static var schemas: [any VersionedSchema.Type] { [ClipboardRecordSchemaV1.self, ClipboardRecordSchemaV2.self] }
     static var stages: [MigrationStage] { [deduplicateContentHashes] }
 
@@ -97,10 +144,18 @@ enum ClipboardRecordMigrationPlan: SchemaMigrationPlan {
             let rows = try context.fetch(FetchDescriptor<ClipboardRecordSchemaV1.ClipboardRecord>())
             var seen: [String: ClipboardRecordSchemaV1.ClipboardRecord] = [:]
             for row in rows {
-                let hash = row.contentHash.trimmingCharacters(in: .whitespacesAndNewlines)
-                guard !hash.isEmpty else {
-                    row.contentHash = "legacy-empty-\(row.id.uuidString)"
-                    continue
+                let trimmed = row.contentHash.trimmingCharacters(in: .whitespacesAndNewlines)
+                let hash: String
+                if trimmed.isEmpty {
+                    var candidate = "legacy-empty-\(row.id.uuidString)"
+                    var suffix = 1
+                    while seen[candidate] != nil {
+                        candidate = "legacy-empty-\(row.id.uuidString)-\(suffix)"
+                        suffix += 1
+                    }
+                    hash = candidate
+                } else {
+                    hash = trimmed
                 }
                 guard let prior = seen[hash] else {
                     seen[hash] = row
@@ -108,10 +163,12 @@ enum ClipboardRecordMigrationPlan: SchemaMigrationPlan {
                     continue
                 }
                 if migrationWinner(row, over: prior) {
+                    mergeV1(prior, into: row)
                     seen[hash] = row
                     row.contentHash = hash
                     context.delete(prior)
                 } else {
+                    mergeV1(row, into: prior)
                     context.delete(row)
                 }
             }

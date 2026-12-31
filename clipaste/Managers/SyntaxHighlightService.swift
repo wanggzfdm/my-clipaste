@@ -17,8 +17,12 @@ final class SyntaxHighlightService: @unchecked Sendable {
         ClipboardContentClassifier.isLikelyCode(text)
     }
 
-    // 注意：Highlightr 实例的创建开销较大，保持为单例复用
+    // 注意：Highlightr 实例的创建开销较大，保持为单例复用；通过 highlightQueue 严格串行访问。
     nonisolated(unsafe) private let highlightr: Highlightr?
+    nonisolated private let highlightQueue = DispatchQueue(
+        label: "clipaste.syntax-highlight",
+        qos: .utility
+    )
 
     /// UserDefaults 中的高亮主题键名（暂保留，未来可在设置中覆盖自动检测）
     static let themeKey = "codeHighlightTheme"
@@ -63,9 +67,9 @@ final class SyntaxHighlightService: @unchecked Sendable {
             ? String(text.prefix(Self.maxHighlightLength))
             : text
 
-        // 2. 将高强度的正则匹配与渲染放入后台线程
+        // 2. 将高强度的正则匹配与渲染放入串行后台队列，避免并发修改 Highlightr / JSContext
         return await withCheckedContinuation { continuation in
-            DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            self.highlightQueue.async { [weak self] in
                 guard let self = self else {
                     continuation.resume(returning: nil)
                     return
@@ -92,9 +96,21 @@ final class SyntaxHighlightService: @unchecked Sendable {
                 // 内存暴涨防御：严禁将超大纯文本全量转换为 RTF (体积会膨胀 20 倍)！
                 // UI 预览最多只展示 2000 字，此处将 RTF 渲染用的数据严格物理截断到 5000 字以内。
                 // 注意：用户真实的完整文本依然安全地保存在 plainText 字段中，不影响后续的完整粘贴。
+                let appearanceName: NSAppearance.Name = isDarkMode ? .darkAqua : .aqua
+                let resolvedForegroundColor: NSColor
+                if let appearance = NSAppearance(named: appearanceName) {
+                    var color: NSColor = isDarkMode ? .white : .black
+                    appearance.performAsCurrentDrawingAppearance {
+                        color = NSColor.labelColor.usingColorSpace(.sRGB) ?? color
+                    }
+                    resolvedForegroundColor = color
+                } else {
+                    resolvedForegroundColor = isDarkMode ? .white : .black
+                }
+
                 let attrString = NSAttributedString(string: safeText, attributes: [
                     .font: NSFont.systemFont(ofSize: 13),
-                    .foregroundColor: NSColor.textColor
+                    .foregroundColor: resolvedForegroundColor
                 ])
 
                 let range = NSRange(location: 0, length: attrString.length)

@@ -16,9 +16,14 @@ final class AppPreferencesStore: ObservableObject {
         self.defaults = defaults
         self.launchAtLogin = Self.resolveLaunchAtLoginStatus()
         self.enableSoundEffects = defaults.object(forKey: Keys.enableSoundEffects) as? Bool ?? true
-        self.historyLimit = HistoryLimit(
-            rawValue: defaults.string(forKey: Keys.historyLimit) ?? ""
-        ) ?? .unlimited
+        if let retentionRaw = defaults.string(forKey: Keys.historyRetention),
+           let retention = HistoryRetention(rawValue: retentionRaw) {
+            self.historyLimit = HistoryLimit(retention: retention)
+        } else {
+            self.historyLimit = HistoryLimit(
+                rawValue: defaults.string(forKey: Keys.historyLimit) ?? ""
+            ) ?? .unlimited
+        }
     }
 
     func refreshLaunchAtLoginStatus() {
@@ -59,10 +64,9 @@ final class AppPreferencesStore: ObservableObject {
     }
 
     func setHistoryLimit(_ limit: HistoryLimit) {
-        guard historyLimit != limit else { return }
-
         historyLimit = limit
         defaults.set(limit.rawValue, forKey: Keys.historyLimit)
+        defaults.set(limit.historyRetention.rawValue, forKey: Keys.historyRetention)
     }
 }
 
@@ -70,6 +74,7 @@ private extension AppPreferencesStore {
     enum Keys {
         static let enableSoundEffects = "enableSoundEffects"
         static let historyLimit = "historyLimit"
+        static let historyRetention = "historyRetention"
     }
 
     static func resolveLaunchAtLoginStatus() -> Bool {

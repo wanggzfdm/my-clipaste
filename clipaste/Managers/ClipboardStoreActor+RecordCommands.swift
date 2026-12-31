@@ -78,11 +78,49 @@ extension ClipboardStoreActor {
                     existingRecord.imagePixelHeight = imageMetadata.pixelHeight
                 }
 
+                var deletedDuplicateIDs: [UUID] = []
                 for duplicate in existingRecords where duplicate.id != existingRecord.id {
+                    deletedDuplicateIDs.append(duplicate.id)
                     merge(duplicate, into: existingRecord)
                     modelContext.delete(duplicate)
                 }
                 survivorRecord = existingRecord
+                try markSyncAnchorUpdated()
+                try modelContext.save()
+
+                if deletedDuplicateIDs.isEmpty == false {
+                    let deletedIndexed = await ClipboardSearchIndexer.shared.delete(ids: deletedDuplicateIDs)
+                    if !deletedIndexed {
+                        print("❌ [ClipboardStoreActor] FTS duplicate delete failed; scheduling rebuild")
+                        await ClipboardSearchIndexer.shared.requestRebuild()
+                    }
+                }
+
+                // 直接用已有引用构建 FTS Entry，避免保存后重复 fetch
+                let entry = ClipboardSearchIndexer.Entry(
+                    id: survivorRecord.id,
+                    plainText: survivorRecord.plainText,
+                    appName: survivorRecord.appLocalizedName,
+                    contentHash: survivorRecord.contentHash,
+                    typeRawValue: survivorRecord.typeRawValue,
+                    timestamp: survivorRecord.timestamp,
+                    customTitle: survivorRecord.customTitle,
+                    linkTitle: survivorRecord.linkTitle
+                )
+                let indexed = await ClipboardSearchIndexer.shared.upsert(entry)
+                if !indexed {
+                    print("❌ [ClipboardStoreActor] FTS upsert failed; scheduling rebuild")
+                    await ClipboardSearchIndexer.shared.requestRebuild()
+                }
+                NotificationCenter.default.post(
+                    name: .clipboardRecordDidChange,
+                    object: nil,
+                    userInfo: [
+                        "contentHash": hash,
+                        "kind": ClipboardRecordChangeKind.upsert.rawValue
+                    ]
+                )
+                return
             } else {
                 let storedText = ClipboardTextSyncPolicy.storedTextUsingPreferences(for: text)
                 let newRecord = ClipboardRecord(
@@ -120,7 +158,9 @@ extension ClipboardStoreActor {
                 appName: survivorRecord.appLocalizedName,
                 contentHash: survivorRecord.contentHash,
                 typeRawValue: survivorRecord.typeRawValue,
-                timestamp: survivorRecord.timestamp
+                timestamp: survivorRecord.timestamp,
+                customTitle: survivorRecord.customTitle,
+                linkTitle: survivorRecord.linkTitle
             )
             let indexed = await ClipboardSearchIndexer.shared.upsert(entry)
             if !indexed {
@@ -143,31 +183,32 @@ extension ClipboardStoreActor {
     func cleanUpExpiredRecords(before expirationDate: Date) async {
         let batchSize = 200
         do {
-            var allExpiredIDs: [UUID] = []
+            var didDeleteAny = false
             while true {
                 var descriptor = FetchDescriptor<ClipboardRecord>(
-                    predicate: #Predicate { $0.timestamp < expirationDate }
+                    predicate: #Predicate { $0.timestamp < expirationDate && $0.isPinned == false }
                 )
                 descriptor.fetchLimit = batchSize
                 let expiredRecords = try modelContext.fetch(descriptor)
                 guard !expiredRecords.isEmpty else { break }
 
                 let expiredIDs = expiredRecords.map(\.id)
-                allExpiredIDs.append(contentsOf: expiredIDs)
                 for record in expiredRecords {
                     modelContext.delete(record)
                 }
                 try markSyncAnchorUpdated()
                 try modelContext.save()
+                didDeleteAny = true
+
+                let indexed = await ClipboardSearchIndexer.shared.delete(ids: expiredIDs)
+                if !indexed {
+                    print("❌ [ClipboardStoreActor] FTS delete failed; scheduling rebuild")
+                    await ClipboardSearchIndexer.shared.requestRebuild()
+                }
             }
 
-            guard !allExpiredIDs.isEmpty else { return }
-
-            let indexed = await ClipboardSearchIndexer.shared.delete(ids: allExpiredIDs)
-            if !indexed {
-                print("❌ [ClipboardStoreActor] FTS delete failed; scheduling rebuild")
-                await ClipboardSearchIndexer.shared.requestRebuild()
-            }
+            guard didDeleteAny else { return }
+            NotificationCenter.default.post(name: .clipboardDataDidChange, object: nil)
         } catch {
             print("❌ [清理任务] 清理过期记录失败: \(error)")
         }
@@ -206,7 +247,7 @@ extension ClipboardStoreActor {
     func deleteUnpinnedRecords() async {
         let batchSize = 200
         do {
-            var allDeletedIDs: [UUID] = []
+            var didDeleteAny = false
             while true {
                 var descriptor = FetchDescriptor<ClipboardRecord>(
                     predicate: #Predicate<ClipboardRecord> { $0.isPinned == false }
@@ -216,22 +257,21 @@ extension ClipboardStoreActor {
                 guard !records.isEmpty else { break }
 
                 let deletedIDs = records.map(\.id)
-                allDeletedIDs.append(contentsOf: deletedIDs)
                 for record in records {
                     modelContext.delete(record)
                 }
                 try markSyncAnchorUpdated()
                 try modelContext.save()
-                // 释放本页缓存，避免批量删除时内存累积
+                didDeleteAny = true
+
+                let indexed = await ClipboardSearchIndexer.shared.delete(ids: deletedIDs)
+                if !indexed {
+                    print("❌ [ClipboardStoreActor] FTS delete failed; scheduling rebuild")
+                    await ClipboardSearchIndexer.shared.requestRebuild()
+                }
             }
 
-            guard !allDeletedIDs.isEmpty else { return }
-
-            let indexed = await ClipboardSearchIndexer.shared.delete(ids: allDeletedIDs)
-            if !indexed {
-                print("❌ [ClipboardStoreActor] FTS delete failed; scheduling rebuild")
-                await ClipboardSearchIndexer.shared.requestRebuild()
-            }
+            guard didDeleteAny else { return }
             NotificationCenter.default.post(name: .clipboardDataDidChange, object: nil)
         } catch {
             print("❌ [ClipboardStoreActor] 清空失败: \(error)")

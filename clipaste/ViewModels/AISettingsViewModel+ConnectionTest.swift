@@ -59,16 +59,12 @@ extension AISettingsViewModel {
                 request.httpBody = try JSONSerialization.data(withJSONObject: body)
             }
 
-            let (data, response) = try await URLSession.shared.data(for: request)
-            guard let httpResponse = response as? HTTPURLResponse else {
-                testResult = .failure("Invalid response from server")
-                isTesting = false
-                return
-            }
+            let (data, httpResponse) = try await AIExecutionService.shared.performRawRequest(request)
             if (200...299).contains(httpResponse.statusCode) {
                 testResult = .success("Connection successful!")
             } else {
-                let errStr = String(data: data, encoding: .utf8) ?? "Unknown Error"
+                let rawErr = String(data: data, encoding: .utf8) ?? "Unknown Error"
+                let errStr = rawErr.count > 500 ? String(rawErr.prefix(500)) + "…" : rawErr
                 testResult = .failure("Failed (\(httpResponse.statusCode)): \(errStr)")
             }
         } catch {

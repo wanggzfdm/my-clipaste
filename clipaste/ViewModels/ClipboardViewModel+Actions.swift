@@ -32,6 +32,7 @@ extension ClipboardViewModel {
             }
 
             let merged = fullTexts.joined(separator: "\n\n")
+            ClipboardMonitor.shared.isIgnoredNextChange = true
             let pasteboard = NSPasteboard.general
             pasteboard.clearContents()
             pasteboard.setString(merged, forType: .string)

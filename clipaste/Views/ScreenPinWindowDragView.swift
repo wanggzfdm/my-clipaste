@@ -10,7 +10,8 @@ struct ScreenPinWindowDragView: NSViewRepresentable {
 
     final class DragView: NSView {
         override func hitTest(_ point: NSPoint) -> NSView? {
-            guard ScreenPinWindowInteractionPolicy.isWindowDragPoint(point, in: bounds) else {
+            let localPoint = convert(point, from: superview)
+            guard ScreenPinWindowInteractionPolicy.isWindowDragPoint(localPoint, in: bounds) else {
                 return nil
             }
             return super.hitTest(point)

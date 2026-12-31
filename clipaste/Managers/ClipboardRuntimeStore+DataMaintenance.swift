@@ -18,16 +18,18 @@ extension ClipboardRuntimeStore {
             lastDuplicateRepairDate = Date()
             return 0
         }
-        let count = await storage.repairDuplicateRecords()
+        let result = await storage.repairDuplicateRecords()
+        guard result.succeeded, !Task.isCancelled else { return result.repaired }
         defaults.set(currentVersion, forKey: Keys.duplicateRepairVersion)
         lastDuplicateRepairDate = Date()
-        return count
+        return result.repaired
     }
 
     func repairOversizedTextRecordsIfNeeded(using storage: StorageManager) async -> Int {
         let currentVersion = 1
         guard defaults.integer(forKey: Keys.oversizedTextRepairVersion) < currentVersion else { return 0 }
         let count = await storage.repairOversizedInlineTextRecords()
+        guard !Task.isCancelled else { return count }
         defaults.set(currentVersion, forKey: Keys.oversizedTextRepairVersion)
         return count
     }
@@ -36,6 +38,7 @@ extension ClipboardRuntimeStore {
         let currentVersion = ClipboardContentClassifier.repairVersion
         guard defaults.integer(forKey: Keys.textClassificationRepairVersion) < currentVersion else { return 0 }
         let count = await storage.repairTextClassificationsIfNeeded()
+        guard !Task.isCancelled else { return count }
         defaults.set(currentVersion, forKey: Keys.textClassificationRepairVersion)
         return count
     }
@@ -48,6 +51,7 @@ extension ClipboardRuntimeStore {
             AppIconManager.shared.getIcon(for: id).map { (id, $0.dominantColorHex()) }
         }.compactMap { id, color in color.map { (id, $0) } })
         let count = await storage.repairAppIconDominantColors(using: colors)
+        guard !Task.isCancelled else { return count }
         defaults.set(currentVersion, forKey: Keys.appIconColorRepairVersion)
         return count
     }

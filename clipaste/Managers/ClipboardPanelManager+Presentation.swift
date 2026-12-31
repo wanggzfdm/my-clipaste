@@ -60,6 +60,11 @@ extension ClipboardPanelManager {
         // ⚠️ 不再调用 NSApp.activate(ignoringOtherApps:) — 那会把菜单栏切成自己的 App，
         //    导致目标 App 失去焦点，Cmd+V 无法命中正确窗口。
         //    .nonactivatingPanel 已经允许面板接收按键，无需抢占 App 级焦点。
+        presentationGeneration &+= 1
+        let activeGeneration = presentationGeneration
+        isVisible = true
+        setupEventMonitor()
+
         panel.makeKeyAndOrderFront(nil)
         panel.becomeFirstResponder()
 
@@ -70,8 +75,9 @@ extension ClipboardPanelManager {
             panel.animator().alphaValue = 1.0
         }) { [weak self] in
             Task { @MainActor [weak self] in
-                self?.isVisible = true
-                self?.setupEventMonitor()
+                guard let self, self.presentationGeneration == activeGeneration else { return }
+                self.isVisible = true
+                self.setupEventMonitor()
             }
         }
 
@@ -106,6 +112,7 @@ extension ClipboardPanelManager {
 
     func executeHide(restorePreviousActiveApp: Bool = true) {
         guard let panel = panel else { return }
+        presentationGeneration &+= 1
         removeEventMonitor()
         panel.orderOut(nil)
         panel.resignKey()

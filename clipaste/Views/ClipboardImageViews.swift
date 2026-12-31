@@ -61,7 +61,7 @@ struct ClipboardFileThumbnailView<Placeholder: View>: View {
 
     var body: some View {
         Group {
-            if let image {
+            if let image = image ?? ClipboardImagePipeline.shared.cachedThumbnail(forFileURL: fileURL, maxPixelSize: maxPixelSize) {
                 Image(nsImage: image)
                     .resizable()
                     .interpolation(.medium)

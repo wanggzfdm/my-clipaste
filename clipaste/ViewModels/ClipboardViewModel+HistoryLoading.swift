@@ -79,15 +79,39 @@ extension ClipboardViewModel {
     }
 
     func applyLoadedItems(_ mappedItems: [ClipboardItem]) {
+        let shouldAnimateVisibleDiff = isPanelPresentationActive && !displayedItemIDs.isEmpty
+        let wasInitialLoading = isInitialHistoryLoading
+        let previousFirstID = displayedItemIDs.first
+
+        isDisplayedScopeCommitSuppressed = true
         replaceItems(mappedItems)
-        isInitialHistoryLoading = false
+        isDisplayedScopeCommitSuppressed = false
 
         // Keep displayedItemIDs in sync with the newly loaded items before
         // reconciling selection. Relying on the async filter pipeline alone can
         // leave one activation frame using the previous display order.
-        refreshDisplayedItemsFromCurrentScope()
+        if shouldAnimateVisibleDiff {
+            isInitialHistoryLoading = false
+            withAnimation(.easeInOut(duration: 0.24)) {
+                refreshDisplayedItemsFromCurrentScope()
+            }
+        } else if wasInitialLoading && !mappedItems.isEmpty {
+            withAnimation(.easeOut(duration: 0.18)) {
+                isInitialHistoryLoading = false
+                refreshDisplayedItemsFromCurrentScope()
+            }
+        } else {
+            isInitialHistoryLoading = false
+            refreshDisplayedItemsFromCurrentScope()
+        }
 
-        if applyDeferredAutoSelectFirstItemIfNeeded() {
+        if !activeSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            refreshFilterForDataOrScopeChange()
+        }
+
+        if applyDeferredAutoSelectFirstItemIfNeeded(
+            animatedScroll: shouldAnimateVisibleDiff && displayedItemIDs.first != previousFirstID
+        ) {
             return
         }
 
@@ -108,10 +132,24 @@ extension ClipboardViewModel {
         guard generation == dataLoadGeneration else { return }
 
         if mode == .visibleFirst, items.isEmpty == false {
-            mergeItems(pageItems, prepend: true)
-            refreshDisplayedItemsFromCurrentScope()
+            let shouldAnimateVisibleDiff = isPanelPresentationActive && !displayedItemIDs.isEmpty
+            let previousFirstID = displayedItemIDs.first
 
-            if applyDeferredAutoSelectFirstItemIfNeeded() {
+            isDisplayedScopeCommitSuppressed = true
+            mergeItems(pageItems, prepend: true)
+            isDisplayedScopeCommitSuppressed = false
+
+            if shouldAnimateVisibleDiff {
+                withAnimation(.easeInOut(duration: 0.24)) {
+                    refreshDisplayedItemsFromCurrentScope()
+                }
+            } else {
+                refreshDisplayedItemsFromCurrentScope()
+            }
+
+            if applyDeferredAutoSelectFirstItemIfNeeded(
+                animatedScroll: shouldAnimateVisibleDiff && displayedItemIDs.first != previousFirstID
+            ) {
                 isInitialHistoryLoading = false
                 isLoadingMoreHistory = pageItems.count == Self.initialVisibleItemBatchSize
                 loadedHistoryCount = items.count
@@ -140,7 +178,9 @@ extension ClipboardViewModel {
     func appendHistoryPage(_ pageItems: [ClipboardItem], generation: UInt, loadedCount: Int) {
         guard generation == dataLoadGeneration else { return }
 
+        isDisplayedScopeCommitSuppressed = true
         mergeItems(pageItems, prepend: false)
+        isDisplayedScopeCommitSuppressed = false
         refreshDisplayedItemsFromCurrentScope()
         isInitialHistoryLoading = false
         isLoadingMoreHistory = true
@@ -162,7 +202,7 @@ extension ClipboardViewModel {
     }
 
     @discardableResult
-    private func applyDeferredAutoSelectFirstItemIfNeeded() -> Bool {
+    private func applyDeferredAutoSelectFirstItemIfNeeded(animatedScroll: Bool = false) -> Bool {
         guard shouldAutoSelectFirstItemAfterNextRefresh else { return false }
         shouldAutoSelectFirstItemAfterNextRefresh = false
 
@@ -171,7 +211,7 @@ extension ClipboardViewModel {
             return true
         }
 
-        selectFirstDisplayedItem()
+        selectFirstDisplayedItem(animatedScroll: animatedScroll)
         return true
     }
 }

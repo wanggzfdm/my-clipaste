@@ -29,9 +29,15 @@ struct ScrollActivityObserver: NSViewRepresentable {
 private final class ScrollActivityProbeView: NSView {
     var onScrollingChange: ((Bool) -> Void)?
 
-    private var observations: [NSObjectProtocol] = []
-    private var endScrollWorkItem: DispatchWorkItem?
+    nonisolated(unsafe) private var observations: [NSObjectProtocol] = []
+    nonisolated(unsafe) private var endScrollWorkItem: DispatchWorkItem?
     private weak var observedScrollView: NSScrollView?
+
+    deinit {
+        endScrollWorkItem?.cancel()
+        let center = NotificationCenter.default
+        observations.forEach { center.removeObserver($0) }
+    }
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()

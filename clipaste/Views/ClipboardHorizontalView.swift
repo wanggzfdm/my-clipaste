@@ -42,6 +42,7 @@ struct ClipboardHorizontalView: View {
                                     sourceIndex: index,
                                     coordinateSpaceName: quickPasteCoordinateSpaceName
                                 )
+                                .transition(.opacity)
                             }
                         }
                     }
@@ -79,6 +80,10 @@ struct ClipboardHorizontalView: View {
                         itemID: request.id,
                         animated: request.animated
                     )
+                }
+                .onChange(of: viewModel.scopeCommitGeneration) { _, _ in
+                    guard let firstID = viewModel.displayedItemIDs.first else { return }
+                    scrollToItem(with: proxy, itemID: firstID, animated: false)
                 }
                 .onChange(of: viewModel.selectedItemIDs) { _, _ in
                     viewModel.scheduleAutoPreviewForSelectionIfNeeded(isEnabled: autoPreview)
@@ -120,12 +125,13 @@ struct ClipboardHorizontalView: View {
     }
 
     private func scrollToItem(with proxy: ScrollViewProxy, itemID: UUID, animated: Bool) {
+        let anchor: UnitPoint = itemID == viewModel.displayedItemIDs.first ? .leading : .center
         if animated {
-            withAnimation(.easeInOut(duration: 0.12)) {
-                proxy.scrollTo(itemID, anchor: .center)
+            withAnimation(.easeInOut(duration: 0.18)) {
+                proxy.scrollTo(itemID, anchor: anchor)
             }
         } else {
-            proxy.scrollTo(itemID, anchor: .center)
+            proxy.scrollTo(itemID, anchor: anchor)
         }
     }
 }

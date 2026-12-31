@@ -24,7 +24,13 @@ final class LinkMetadataDataLoader: NSObject, URLSessionDataDelegate, @unchecked
         self.resourceKind = resourceKind
         self.resolver = resolver
         super.init()
-        session = URLSession(configuration: configuration, delegate: self, delegateQueue: nil)
+        let isolatedConfig = (configuration.copy() as? URLSessionConfiguration) ?? .ephemeral
+        isolatedConfig.httpShouldSetCookies = false
+        isolatedConfig.httpCookieAcceptPolicy = .never
+        isolatedConfig.httpCookieStorage = nil
+        isolatedConfig.urlCache = nil
+        isolatedConfig.requestCachePolicy = .reloadIgnoringLocalAndRemoteCacheData
+        session = URLSession(configuration: isolatedConfig, delegate: self, delegateQueue: nil)
     }
 
     func load(request: URLRequest) async -> (Data, HTTPURLResponse)? {

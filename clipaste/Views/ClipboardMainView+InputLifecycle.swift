@@ -3,7 +3,9 @@ import SwiftUI
 
 extension ClipboardMainView {
     var currentOperationNotice: String? {
-        screenPinViewModel.operationNotice ?? viewModel.operationNotice
+        screenPinViewModel.operationNotice
+            ?? viewModel.operationNotice
+            ?? (runtimeStore.isUsingMemoryFallback ? runtimeStore.storageRecoveryErrorMessage : nil)
     }
 
     @ViewBuilder
@@ -30,16 +32,10 @@ extension ClipboardMainView {
                     .transition(.opacity)
             }
         }
-        // 页面加载：骨架屏 → 列表 的 spring 过渡（对齐 Paste 的 spring + move/opacity 机制）
-        .animation(.spring(response: 0.28, dampingFraction: 0.85), value: displayedItemIDs.isEmpty)
     }
 
-    /// 历史列表从骨架屏浮现时的过渡：淡入 + 轻微放大 + 自底部上移；离开时仅淡出。
     private var listRevealTransition: AnyTransition {
-        .asymmetric(
-            insertion: .opacity.combined(with: .scale(scale: 0.985)).combined(with: .move(edge: .bottom)),
-            removal: .opacity
-        )
+        .opacity
     }
 
     func focusSearchField(collapseSelectionToInsertionPoint: Bool = false) {

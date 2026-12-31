@@ -6,7 +6,7 @@ struct ClipboardPasteHorizontalView: View {
     var viewModel: ClipboardViewModel
     @FocusState var focusedField: ClipboardPanelFocusField?
     @AppStorage("requireCmdToDelete") private var requireCmdToDelete: Bool = false
-    @AppStorage("singleClickPaste") private var singleClickPaste = true
+    @AppStorage("singleClickPaste") private var singleClickPaste = false
     @State private var quickPasteIndexesByItemID: [UUID: Int] = [:]
     @State private var isListScrolling = false
 
@@ -32,6 +32,12 @@ struct ClipboardPasteHorizontalView: View {
                         Color.clear
                             .frame(width: 0, height: 1)
                             .id(Self.leadingEdgeAnchorID)
+                            .background {
+                                ScrollActivityObserver(isScrolling: $isListScrolling)
+                                    .frame(width: 0, height: 0)
+                                    .allowsHitTesting(false)
+                                    .accessibilityHidden(true)
+                            }
 
                         ClipboardPasteHorizontalCardsView(
                             viewModel: viewModel,
@@ -45,12 +51,6 @@ struct ClipboardPasteHorizontalView: View {
                 }
                 .clipShape(RoundedRectangle(cornerRadius: 25, style: .continuous))
                 .disableAnimationsWhenScrolling(shouldKillListAnimations)
-                .background {
-                    ScrollActivityObserver(isScrolling: $isListScrolling)
-                        .frame(width: 0, height: 0)
-                        .allowsHitTesting(false)
-                        .accessibilityHidden(true)
-                }
                 .coordinateSpace(name: quickPasteCoordinateSpaceName)
                 .onPreferenceChange(ClipboardQuickPasteVisibleFramePreferenceKey.self) { frames in
                     guard !isListScrolling else { return }
@@ -73,7 +73,8 @@ struct ClipboardPasteHorizontalView: View {
                     guard !viewModel.selectedItemIDs.isEmpty else { return }
                     viewModel.batchDelete()
                 }
-                .onAppear {
+                .task {
+                    await Task.yield()
                     if !scrollToFirstSearchResultIfNeeded(with: proxy) {
                         scrollToPrimarySelection(with: proxy, animated: false)
                     }
@@ -89,9 +90,8 @@ struct ClipboardPasteHorizontalView: View {
                         animated: request.animated
                     )
                 }
-                .onChange(of: viewModel.listContentEpoch) { _, _ in
-                    // 滚到 padding 外的哨兵 = 视口看到完整 33pt 左边距
-                    scrollToLeadingEdge(with: proxy)
+                .onChange(of: viewModel.scopeCommitGeneration) { _, _ in
+                    scrollToLeadingEdge(with: proxy, animated: false)
                 }
                 .onChange(of: viewModel.isQuickPasteModifierHeld) { _, isHeld in
                     guard !isHeld, !quickPasteIndexesByItemID.isEmpty else { return }
@@ -110,9 +110,9 @@ struct ClipboardPasteHorizontalView: View {
 
     private var pasteHelpText: Text {
         if singleClickPaste {
-            Text("单击复制，双击粘贴到当前应用")
+            Text("Click to copy, double-click to paste into active app")
         } else {
-            Text("双击粘贴到当前应用")
+            Text("Double-click to paste into active app")
         }
     }
 
@@ -155,18 +155,23 @@ struct ClipboardPasteHorizontalView: View {
         return true
     }
 
-    private func scrollToLeadingEdge(with proxy: ScrollViewProxy) {
-        DispatchQueue.main.async {
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
-            var transaction = Transaction()
-            transaction.disablesAnimations = true
-            transaction.animation = nil
-            withTransaction(transaction) {
+    private func scrollToLeadingEdge(with proxy: ScrollViewProxy, animated: Bool = false) {
+        if animated {
+            withAnimation(.easeInOut(duration: 0.22)) {
                 proxy.scrollTo(Self.leadingEdgeAnchorID, anchor: .leading)
             }
-            CATransaction.commit()
+            return
         }
+
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        transaction.animation = nil
+        withTransaction(transaction) {
+            proxy.scrollTo(Self.leadingEdgeAnchorID, anchor: .leading)
+        }
+        CATransaction.commit()
     }
 
     private func scrollToItem(
@@ -175,31 +180,29 @@ struct ClipboardPasteHorizontalView: View {
         animated: Bool,
         anchor: UnitPoint = .center
     ) {
-        // 滚到「当前列表第一张」且无动画：视为回到列表起点，保留左侧空白。
+        // 滚到「当前列表第一张」：视为回到列表起点，保留左侧空白。
         let isListHead = itemID == viewModel.displayedItemIDs.first
-        if animated == false, isListHead {
-            scrollToLeadingEdge(with: proxy)
+        if isListHead {
+            scrollToLeadingEdge(with: proxy, animated: animated)
             return
         }
 
-        DispatchQueue.main.async {
-            if animated {
-                withAnimation(.spring(response: 0.3, dampingFraction: 0.8, blendDuration: 0.2)) {
-                    proxy.scrollTo(itemID, anchor: anchor)
-                }
-                return
-            }
-
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
-            var transaction = Transaction()
-            transaction.disablesAnimations = true
-            transaction.animation = nil
-            withTransaction(transaction) {
+        if animated {
+            withAnimation(.easeInOut(duration: 0.18)) {
                 proxy.scrollTo(itemID, anchor: anchor)
             }
-            CATransaction.commit()
+            return
         }
+
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        transaction.animation = nil
+        withTransaction(transaction) {
+            proxy.scrollTo(itemID, anchor: anchor)
+        }
+        CATransaction.commit()
     }
 }
 
@@ -210,26 +213,23 @@ private struct ClipboardPasteHorizontalCardsView: View {
     let pasteHelpText: Text
     let quickPasteCoordinateSpaceName: String
     let horizontalPadding: CGFloat
+    @AppStorage(ClipboardLinkDisplayMode.defaultsKey) private var linkDisplayMode: ClipboardLinkDisplayMode = .rich
 
     var body: some View {
         LazyHStack(alignment: .top, spacing: ClipboardPasteHorizontalView.cardSpacing) {
-            ForEach(viewModel.displayedItemIDs, id: \.self) { id in
+            ForEach(Array(viewModel.displayedItemIDs.enumerated()), id: \.element) { index, id in
                 if let item = viewModel.item(for: id) {
-                    card(for: item, id: id)
+                    card(for: item, id: id, sourceIndex: index)
                 }
             }
         }
-        .animation(nil, value: viewModel.listContentEpoch)
-        .animation(nil, value: viewModel.selectedGroupId)
-        .animation(nil, value: viewModel.currentFilter)
-        .animation(nil, value: viewModel.selectedBuiltInGroup)
         .padding(.horizontal, horizontalPadding)
         .padding(.top, ClipboardPasteHorizontalView.verticalPadding)
         .padding(.bottom, ClipboardPasteHorizontalView.bottomPadding)
         .frame(maxHeight: .infinity, alignment: .bottom)
     }
 
-    private func card(for item: ClipboardItem, id: UUID) -> some View {
+    private func card(for item: ClipboardItem, id: UUID, sourceIndex: Int) -> some View {
         ClipboardPasteCardView(
             item: item,
             viewModel: viewModel,
@@ -239,7 +239,8 @@ private struct ClipboardPasteHorizontalCardsView: View {
             isAIEnabled: viewModel.aiSettingsViewModel.isAIEnabled,
             quickPasteIndex: quickPasteIndexesByItemID[id],
             isListScrolling: isListScrolling,
-            isQuickLookPresented: viewModel.quickLookItem?.id == id
+            isQuickLookPresented: viewModel.quickLookItem?.id == id,
+            linkDisplayMode: linkDisplayMode
         )
         .equatable()
         .id(id)
@@ -247,11 +248,11 @@ private struct ClipboardPasteHorizontalCardsView: View {
         .help(pasteHelpText)
         .clipboardQuickPasteVisibleFrame(
             id: id,
-            sourceIndex: viewModel.displayedItemIDs.firstIndex(of: id) ?? 0,
+            sourceIndex: sourceIndex,
             coordinateSpaceName: quickPasteCoordinateSpaceName,
             isTrackingEnabled: viewModel.isQuickPasteModifierHeld && !isListScrolling
         )
-        .transition(.identity)
+        .transition(.opacity)
     }
 }
 

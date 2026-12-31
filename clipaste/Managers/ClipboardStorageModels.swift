@@ -38,6 +38,9 @@ nonisolated struct ClipboardRecordSnapshot: Sendable {
     static func makeFromRecord(_ record: ClipboardRecord) -> ClipboardRecordSnapshot {
         let truncatedText: String? = {
             guard let text = record.plainText else { return nil }
+            if record.typeRawValue == ClipboardContentType.fileURL.rawValue {
+                return text
+            }
             return text.count > 500 ? String(text.prefix(500)) : text
         }()
 

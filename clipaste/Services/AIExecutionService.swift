@@ -126,10 +126,32 @@ final class AIExecutionService {
     }
 
     private func renderPrompt(_ template: String, item: ClipboardItem, text: String) -> String {
-        template
-            .replacingOccurrences(of: "{{clipboard.text}}", with: text)
-            .replacingOccurrences(of: "{{clipboard.title}}", with: item.customTitle ?? item.linkTitle ?? item.textPreview)
-            .replacingOccurrences(of: "{{clipboard.type}}", with: item.contentType.rawValue)
+        let values: [String: String] = [
+            "{{clipboard.text}}": text,
+            "{{clipboard.title}}": item.customTitle ?? item.linkTitle ?? item.textPreview,
+            "{{clipboard.type}}": item.contentType.rawValue
+        ]
+        guard let regex = try? NSRegularExpression(pattern: #"\{\{clipboard\.(text|title|type)\}\}"#) else {
+            return template
+        }
+        let nsTemplate = template as NSString
+        let matches = regex.matches(in: template, range: NSRange(location: 0, length: nsTemplate.length))
+        guard matches.isEmpty == false else { return template }
+
+        let result = NSMutableString()
+        var lastLocation = 0
+        for match in matches {
+            if match.range.location > lastLocation {
+                result.append(nsTemplate.substring(with: NSRange(location: lastLocation, length: match.range.location - lastLocation)))
+            }
+            let token = nsTemplate.substring(with: match.range)
+            result.append(values[token] ?? token)
+            lastLocation = match.range.location + match.range.length
+        }
+        if lastLocation < nsTemplate.length {
+            result.append(nsTemplate.substring(from: lastLocation))
+        }
+        return result as String
     }
 
 }

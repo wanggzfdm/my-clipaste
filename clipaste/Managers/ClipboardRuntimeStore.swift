@@ -20,7 +20,9 @@ final class ClipboardRuntimeStore {
     var lastDuplicateRepairDate: Date?
     var hasPerformedDeferredMaintenance = false
     var deferredMaintenanceTask: Task<Void, Never>?
-    nonisolated(unsafe) private var memoryPressureSource: DispatchSourceMemoryPressure?
+    private(set) var isUsingMemoryFallback: Bool
+    private(set) var storageRecoveryErrorMessage: String?
+    private var memoryPressureSource: DispatchSourceMemoryPressure?
 
     var localRuntime: ClipboardRuntime { currentRuntime }
     var syncError: String? { nil }
@@ -44,8 +46,15 @@ final class ClipboardRuntimeStore {
             preconditionFailure("Unable to initialize clipboard runtime: \(error.localizedDescription)")
         }
         currentRuntime = runtimeResolution.value
+        isUsingMemoryFallback = runtimeResolution.source == .memoryFallback
         if runtimeResolution.source == .memoryFallback {
-            print("⚠️ Clipboard storage recovery mode: \(runtimeResolution.preferredError?.localizedDescription ?? "unknown persistent-store error")")
+            let reason = runtimeResolution.preferredError?.localizedDescription ?? "unknown persistent-store error"
+            storageRecoveryErrorMessage = String(
+                localized: "Storage failed to open. Running in temporary memory mode; new items will not be saved after quitting."
+            )
+            print("⚠️ Clipboard storage recovery mode: \(reason)")
+        } else {
+            storageRecoveryErrorMessage = nil
         }
         runtimeGeneration = UUID()
         defaults.set(false, forKey: "enable_icloud_sync")
@@ -60,7 +69,7 @@ final class ClipboardRuntimeStore {
         let source = DispatchSource.makeMemoryPressureSource(eventMask: [.warning, .critical])
         source.setEventHandler { [weak self] in
             Task { @MainActor [weak self] in
-                guard let self else { return }
+                guard self != nil else { return }
                 print("⚠️ [ClipboardRuntimeStore] 内存压力通知触发，清理缓存")
                 ClipboardImagePipeline.shared.invalidateAll()
                 Task { await ClipboardHistoryWarmCache.shared.clear() }

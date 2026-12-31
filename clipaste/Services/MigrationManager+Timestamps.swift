@@ -67,24 +67,24 @@ extension MigrationManager {
         guard rawValue.isFinite else { return nil }
 
         let absoluteRawValue = abs(rawValue)
-        let integerPortion = Int64(absoluteRawValue.rounded(.towardZero))
-        let digitCount = String(integerPortion).count
+        guard absoluteRawValue < 1e21 else { return nil }
+
         var candidates: [Date] = [
             Date(timeIntervalSince1970: rawValue),
             Date(timeIntervalSinceReferenceDate: rawValue),
         ]
 
-        if (12...13).contains(digitCount) || absoluteRawValue >= 100_000_000_000 {
+        if absoluteRawValue >= 1e11 {
             candidates.append(Date(timeIntervalSince1970: rawValue / 1_000))
             candidates.append(Date(timeIntervalSinceReferenceDate: rawValue / 1_000))
         }
 
-        if (15...16).contains(digitCount) {
+        if absoluteRawValue >= 1e14 {
             candidates.append(Date(timeIntervalSince1970: rawValue / 1_000_000))
             candidates.append(Date(timeIntervalSinceReferenceDate: rawValue / 1_000_000))
         }
 
-        if digitCount >= 18 {
+        if absoluteRawValue >= 1e17 {
             candidates.append(Date(timeIntervalSince1970: rawValue / 1_000_000_000))
             candidates.append(Date(timeIntervalSinceReferenceDate: rawValue / 1_000_000_000))
         }

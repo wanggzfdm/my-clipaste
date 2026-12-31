@@ -25,6 +25,7 @@ extension ClipboardViewModel {
         if let selectedGroupId,
            latestGroups.contains(where: { $0.id == selectedGroupId }) == false {
             self.selectedGroupId = nil
+            scopeCommitGeneration &+= 1
         }
 
         if let draggedGroup,
@@ -87,16 +88,23 @@ extension ClipboardViewModel {
     func deleteGroup(group: ClipboardGroupItem) {
         if selectedGroupId == group.id {
             selectedGroupId = nil
+            scopeCommitGeneration &+= 1
         }
         if draggedGroup?.id == group.id {
             draggedGroup = nil
         }
         withAnimation {
             customGroups.removeAll(where: { $0.id == group.id })
-            for index in 0..<items.count {
-                if items[index].groupIDs.contains(group.id) {
-                    items[index].groupIDs.removeAll(where: { $0 == group.id })
-                }
+            var updatedItems = items
+            var didMutateItems = false
+            for index in updatedItems.indices where updatedItems[index].groupIDs.contains(group.id) {
+                updatedItems[index].groupIDs.removeAll(where: { $0 == group.id })
+                didMutateItems = true
+            }
+            if didMutateItems {
+                isDisplayedScopeCommitSuppressed = true
+                items = updatedItems
+                isDisplayedScopeCommitSuppressed = false
             }
             refreshDisplayedItemsFromCurrentScope()
         }
@@ -257,8 +265,12 @@ private extension ClipboardViewModel {
                 items: items,
                 groupId: groupId,
                 typeFilter: typeFilter,
-                builtInGroup: builtInGroup
-            )
+                builtInGroup: builtInGroup,
+                disablesPrimaryCommitAnimation: true
+            ) { [weak self] in
+                guard let self, self.scopePresentationGeneration == generation else { return }
+                self.scopeCommitGeneration &+= 1
+            }
             return
         }
 
@@ -287,6 +299,7 @@ private extension ClipboardViewModel {
             generation: generation
         )
     }
+
     private func resolveScopeSnapshotBeforeCommit(
         groupId: String?,
         typeFilter: ClipboardContentType?,
@@ -302,7 +315,7 @@ private extension ClipboardViewModel {
                 fetchLimit: 500,
                 offset: 0
             )
-            guard self.scopePresentationGeneration == generation else { return }
+            guard !Task.isCancelled, self.scopePresentationGeneration == generation else { return }
 
             let existingKeys = self.items.map {
                 ClipboardItemDeduplicationKey(id: $0.id, contentHash: $0.contentHash)
@@ -320,7 +333,13 @@ private extension ClipboardViewModel {
                 self.isDisplayedScopeCommitSuppressed = false
             }
 
-            let resolvedIDs = databaseItems.map(\.id)
+            var seenIDs: Set<UUID> = []
+            let resolvedIDs: [UUID] = databaseItems.compactMap { dbItem in
+                let canonicalID = self.item(for: dbItem.id)?.id
+                    ?? self.itemIndexByHash[dbItem.contentHash].map { self.items[$0].id }
+                guard let canonicalID, seenIDs.insert(canonicalID).inserted else { return nil }
+                return canonicalID
+            }
             let resolvedItems = resolvedIDs.compactMap(self.item(for:))
             self.commitResolvedScope(
                 resolvedIDs: resolvedIDs,
@@ -342,6 +361,11 @@ private extension ClipboardViewModel {
         transaction.animation = nil
         withTransaction(transaction) {
             applyDisplayedItemIDsIfChanged(resolvedIDs)
+            if shouldResetSelectionToFirstDisplayedItem {
+                shouldResetSelectionToFirstDisplayedItem = false
+                selectFirstDisplayedItem(animatedScroll: false)
+            }
+            scopeCommitGeneration &+= 1
         }
 
         Task.detached(priority: .utility) { [weak self] in
@@ -353,11 +377,15 @@ private extension ClipboardViewModel {
     func prepareDisplayedScopeResources(_ visibleItems: [ClipboardItem], generation: UInt) async {
         guard scopePresentationGeneration == generation else { return }
 
+        let layoutRaw = UserDefaults.standard.string(forKey: "clipboardLayout") ?? AppLayoutMode.horizontal.rawValue
+        let layout = AppLayoutMode(rawValue: layoutRaw) ?? .horizontal
+        let thumbnailMaxPixelSize = layout == .horizontal ? 320 : 160
+
         let firstPageItems = Array(visibleItems.prefix(ClipboardHistoryWarmCache.defaultLimit))
         await ListRenderEngine.shared.prewarmTextPreviews(for: firstPageItems)
         for item in firstPageItems where item.hasImagePreview || item.hasImageData {
             guard scopePresentationGeneration == generation else { return }
-            _ = await ClipboardImagePipeline.shared.thumbnail(for: item.id, maxPixelSize: 720)
+            _ = await ClipboardImagePipeline.shared.thumbnail(for: item.id, maxPixelSize: thumbnailMaxPixelSize)
         }
     }
 }

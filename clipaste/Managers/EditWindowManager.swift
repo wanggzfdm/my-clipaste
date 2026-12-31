@@ -48,7 +48,7 @@ class EditWindowManager: NSObject, NSWindowDelegate {
         NSApp.activate(ignoringOtherApps: true)
 
         // ⚠️ 暂停盲打搜索拦截，防止编辑窗口中的键盘输入被主面板劫持
-        TypeToSearchService.shared.isPaused = true
+        TypeToSearchService.shared.beginPause("edit-window")
     }
 
     // ⚠️ 极其核心：拦截窗口关闭事件，对标 PasteNow 的未保存提示
@@ -87,7 +87,7 @@ class EditWindowManager: NSObject, NSWindowDelegate {
 
         // 所有编辑窗口关闭后恢复盲打搜索拦截
         if openWindows.isEmpty {
-            TypeToSearchService.shared.isPaused = false
+            TypeToSearchService.shared.endPause("edit-window")
         }
     }
 

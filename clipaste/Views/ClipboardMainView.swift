@@ -114,11 +114,12 @@ struct ClipboardMainView: View {
                 requestListFocusAfterSearchExit()
             }
             .onAppear {
-                searchService.onInterceptedKey = { [weak viewModel] event in
-                    guard let viewModel else { return false }
+                let targetViewModel = viewModel
+                searchService.onInterceptedKey = { [weak targetViewModel] event in
+                    guard let targetViewModel else { return false }
 
-                    guard viewModel.shouldStartTypeToSearch(with: event),
-                          let acceptedInput = viewModel.acceptedSearchInput(from: event) else {
+                    guard targetViewModel.shouldStartTypeToSearch(with: event),
+                          let acceptedInput = targetViewModel.acceptedSearchInput(from: event) else {
                         return false
                     }
 

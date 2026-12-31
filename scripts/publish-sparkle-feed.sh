@@ -82,6 +82,20 @@ ensure_sparkle_tools() {
     return
   fi
 
+  local spm_tool="${DERIVED_DATA_PATH:-$BUILD_ROOT/DerivedData-Release}/SourcePackages/artifacts/sparkle/Sparkle/bin/generate_appcast"
+  if [[ -x "$spm_tool" ]]; then
+    rm -rf "$SPARKLE_TOOLS_DIR"
+    mkdir -p "$SPARKLE_TOOLS_DIR/bin"
+    cp -R "$(dirname "$spm_tool")"/* "$SPARKLE_TOOLS_DIR/bin/"
+    chmod +x "$SPARKLE_TOOLS_DIR/bin/generate_appcast"
+    return
+  fi
+
+  if [[ -z "${SPARKLE_ARCHIVE_SHA256:-}" ]]; then
+    echo "SPARKLE_ARCHIVE_SHA256 is required when downloading Sparkle tools archive." >&2
+    exit 1
+  fi
+
   log "Downloading Sparkle ${SPARKLE_VERSION} distribution"
   rm -rf "$SPARKLE_TOOLS_DIR"
   mkdir -p "$SPARKLE_TOOLS_DIR"
@@ -89,6 +103,14 @@ ensure_sparkle_tools() {
   curl --fail --location --retry 3 --retry-delay 2 \
     --output "$SPARKLE_ARCHIVE_PATH" \
     "$SPARKLE_ARCHIVE_URL"
+
+  local actual_sha256
+  actual_sha256="$(shasum -a 256 "$SPARKLE_ARCHIVE_PATH" | awk '{ print $1 }')"
+  if [[ "$actual_sha256" != "$SPARKLE_ARCHIVE_SHA256" ]]; then
+    echo "Sparkle archive SHA-256 verification failed. Expected $SPARKLE_ARCHIVE_SHA256, got $actual_sha256." >&2
+    rm -f "$SPARKLE_ARCHIVE_PATH"
+    exit 1
+  fi
 
   tar -xJf "$SPARKLE_ARCHIVE_PATH" -C "$SPARKLE_TOOLS_DIR" ./bin
   chmod +x "$SPARKLE_TOOLS_DIR/bin/generate_appcast"

@@ -84,6 +84,26 @@ final class ClipboardStoreBootstrapper: @unchecked Sendable {
         defaults.set(true, forKey: Keys.legacyImportCompleted)
     }
 
+    func importRetiredCloudStoreIfNeeded(into target: StorageManager) async throws {
+        guard defaults.bool(forKey: Keys.retiredCloudImportCompleted) == false else { return }
+        let cloudURL = ClipboardModelContainerFactory.cloudStoreURL
+        guard FileManager.default.fileExists(atPath: cloudURL.path) else {
+            defaults.set(true, forKey: Keys.retiredCloudImportCompleted)
+            return
+        }
+
+        let cloudContainer = try ClipboardModelContainerFactory.shared.makeRetiredCloudMigrationContainer()
+        let cloudStorage = StorageManager(modelContainer: cloudContainer)
+        do {
+            try await merge(from: cloudStorage, to: target)
+            await cloudStorage.shutdown()
+            defaults.set(true, forKey: Keys.retiredCloudImportCompleted)
+        } catch {
+            await cloudStorage.shutdown()
+            throw error
+        }
+    }
+
     func merge(from source: StorageManager, to target: StorageManager) async throws {
         let groups = try await source.exportGroups()
         try await target.importStoreExport(ClipboardStoreExport(records: [], groups: groups))
@@ -165,7 +185,7 @@ final class ClipboardStoreBootstrapper: @unchecked Sendable {
             appIconData: nil,
             groupId: groupId,
             groupIdsRaw: groupIdsRaw,
-            customTitle: nil,
+            customTitle: record.customTitle,
             linkTitle: linkTitle,
             linkIconData: linkIconData,
             isPinned: isPinned,
@@ -221,18 +241,31 @@ final class ClipboardStoreBootstrapper: @unchecked Sendable {
     nonisolated private static func resolveLegacyURL(relativePath: String?) -> URL? {
         guard let relativePath, relativePath.isEmpty == false else { return nil }
 
-        if relativePath.hasPrefix("/") {
-            return URL(fileURLWithPath: relativePath)
-        }
-
         let applicationSupportURL = FileManager.default.urls(
             for: .applicationSupportDirectory,
             in: .userDomainMask
         ).first
         let bundleIdentifier = Bundle.main.bundleIdentifier ?? "clipaste"
-        return applicationSupportURL?
+        guard let baseDirectory = applicationSupportURL?
             .appendingPathComponent(bundleIdentifier, isDirectory: true)
+            .resolvingSymlinksInPath()
+            .standardizedFileURL else {
+            return nil
+        }
+
+        let basePrefix = baseDirectory.path.hasSuffix("/") ? baseDirectory.path : baseDirectory.path + "/"
+        if relativePath.hasPrefix("/") {
+            let candidate = URL(fileURLWithPath: relativePath).resolvingSymlinksInPath().standardizedFileURL
+            guard candidate.path.hasPrefix(basePrefix) else { return nil }
+            return candidate
+        }
+
+        let candidate = baseDirectory
             .appendingPathComponent(relativePath, isDirectory: false)
+            .resolvingSymlinksInPath()
+            .standardizedFileURL
+        guard candidate.path.hasPrefix(basePrefix) else { return nil }
+        return candidate
     }
 
     private static var legacyStoreURL: URL {
@@ -269,5 +302,6 @@ private nonisolated struct LegacyImageBinary: Sendable {
 private extension ClipboardStoreBootstrapper {
     enum Keys {
         static let legacyImportCompleted = "clipboard_legacy_import_completed_v2"
+        static let retiredCloudImportCompleted = "clipboard_retired_cloud_import_completed_v1"
     }
 }

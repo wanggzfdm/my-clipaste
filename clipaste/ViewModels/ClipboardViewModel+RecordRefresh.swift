@@ -32,8 +32,10 @@ extension ClipboardViewModel {
             lastSelectedID == previousFirstVisibleID
 
         if change.kind == .delete {
-            removeItem(withHash: change.contentHash)
-            reconcileSelectionAfterDisplayedItemsChange()
+            withAnimation(.easeInOut(duration: 0.22)) {
+                removeItem(withHash: change.contentHash)
+                reconcileSelectionAfterDisplayedItemsChange()
+            }
             return
         }
 
@@ -42,13 +44,20 @@ extension ClipboardViewModel {
             return
         }
 
-        upsertItem(item, shouldResort: change.kind.requiresResort)
-        reconcileSelectionAfterDisplayedItemsChange()
+        if change.kind.requiresResort {
+            withAnimation(.easeInOut(duration: 0.24)) {
+                upsertItem(item, shouldResort: true)
+                reconcileSelectionAfterDisplayedItemsChange()
 
-        if shouldFollowTopInsertion,
-           let previousFirstVisibleID,
-           displayedItemsForInteraction.first?.id != previousFirstVisibleID {
-            selectFirstDisplayedItem()
+                if shouldFollowTopInsertion,
+                   let previousFirstVisibleID,
+                   displayedItemsForInteraction.first?.id != previousFirstVisibleID {
+                    selectFirstDisplayedItem(animatedScroll: true)
+                }
+            }
+        } else {
+            upsertItem(item, shouldResort: false)
+            reconcileSelectionAfterDisplayedItemsChange()
         }
     }
 }

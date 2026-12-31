@@ -51,7 +51,6 @@ extension ClipboardViewModel {
         }
         // Retain the bounded first page and its rendered-text cache across normal hides.
         // Clipboard changes mark needsReloadOnNextPresentation and still trigger a refresh.
-        needsReloadOnNextPresentation = false
     }
 
     func refreshDataWhilePanelHidden() {
@@ -109,7 +108,8 @@ extension ClipboardViewModel {
                     self.needsReloadOnNextPresentation = true
                     return
                 }
-                self.needsReloadOnNextPresentation = true
+                self.needsReloadOnNextPresentation = false
+                self.reloadPanelDataAfterMigration()
             }
             .store(in: &cancellables)
     }

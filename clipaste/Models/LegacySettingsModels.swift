@@ -71,4 +71,29 @@ enum HistoryLimit: String, CaseIterable, Identifiable {
         case .unlimited: return LocalizedStringResource("Unlimited")
         }
     }
+
+    var historyRetention: HistoryRetention {
+        switch self {
+        case .day: return .oneDay
+        case .week: return .oneWeek
+        case .month: return .oneMonth
+        case .year: return .oneYear
+        case .unlimited: return .unlimited
+        }
+    }
+
+    init(retention: HistoryRetention) {
+        switch retention {
+        case .oneDay, .threeDays:
+            self = .day
+        case .oneWeek:
+            self = .week
+        case .oneMonth, .sixMonths:
+            self = .month
+        case .oneYear:
+            self = .year
+        case .unlimited:
+            self = .unlimited
+        }
+    }
 }

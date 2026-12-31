@@ -59,6 +59,12 @@ extension ClipboardMonitor {
             return nil
         }
 
+        let maximumTextByteCount = 16 * 1024 * 1024
+        guard text.utf8.count <= maximumTextByteCount else {
+            Self.resourceLogger.notice("Skipped an oversized text payload exceeding the 16 MB capture ceiling")
+            return nil
+        }
+
         let textData = pasteboardItem.data(forType: utf8PlainTextType) ?? Data(text.utf8)
         let contentHash = CryptoHelper.sha256(data: textData)
         let richTextArchive = ClipboardRichTextArchive.fromPasteboardItem(pasteboardItem)

@@ -3,11 +3,25 @@ import SwiftData
 
 extension ClipboardStoreActor {
     func searchIndexEntries(limit: Int, offset: Int) -> [ClipboardSearchIndexer.Entry] {
-        var descriptor = FetchDescriptor<ClipboardRecord>(sortBy: [SortDescriptor(\.timestamp, order: .reverse)])
+        var descriptor = FetchDescriptor<ClipboardRecord>(
+            sortBy: [
+                SortDescriptor(\.timestamp, order: .reverse),
+                SortDescriptor(\.id, order: .forward)
+            ]
+        )
         descriptor.fetchLimit = limit
         descriptor.fetchOffset = offset
         return ((try? modelContext.fetch(descriptor)) ?? []).map {
-            ClipboardSearchIndexer.Entry(id: $0.id, plainText: $0.plainText, appName: $0.appLocalizedName, contentHash: $0.contentHash, typeRawValue: $0.typeRawValue, timestamp: $0.timestamp)
+            ClipboardSearchIndexer.Entry(
+                id: $0.id,
+                plainText: $0.plainText,
+                appName: $0.appLocalizedName,
+                contentHash: $0.contentHash,
+                typeRawValue: $0.typeRawValue,
+                timestamp: $0.timestamp,
+                customTitle: $0.customTitle,
+                linkTitle: $0.linkTitle
+            )
         }
     }
     func loadPreviewImageData(id: UUID) -> Data? {
@@ -22,10 +36,12 @@ extension ClipboardStoreActor {
         fetchStoredRecord(id: id)?.appIconDominantColorHex
     }
 
-    func loadAppIconData(id: UUID) -> Data? {
+    func loadAppIconData(id: UUID) async -> Data? {
         guard let record = fetchStoredRecord(id: id),
               let bundleID = record.appBundleID else { return nil }
-        return AppIconManager.shared.iconPNGData(for: bundleID)
+        return await MainActor.run {
+            AppIconManager.shared.iconPNGData(for: bundleID)
+        }
     }
 
     func loadPasteRecord(id: UUID) -> ClipboardPasteRecord? {

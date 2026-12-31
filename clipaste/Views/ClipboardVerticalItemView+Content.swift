@@ -116,8 +116,8 @@ extension ClipboardVerticalItemView {
                         // ⚠️ 渲染核心：ListRenderEngine 缓存优先
                         // 缓存命中 → 0 延迟渲染高亮文本
                         // 缓存未命中 → 瞬间使用纯文本垫底 + onAppear 触发后台缓存
-                        if let richPreviewText {
-                            Text(richPreviewText)
+                        if let renderedRichText = (viewModel.isSearchFilteringActive ? nil : (richPreviewText ?? ListRenderEngine.shared.cachedText(for: item.id))) {
+                            Text(renderedRichText)
                                 .lineLimit(isCompact ? 1 : 2)
                                 .multilineTextAlignment(.leading)
                         } else {
@@ -251,6 +251,11 @@ extension ClipboardVerticalItemView {
 
     @MainActor
     func refreshRichPreviewText() async {
+        guard viewModel.isSearchFilteringActive == false else {
+            richPreviewText = nil
+            return
+        }
+
         richPreviewText = ListRenderEngine.shared.cachedText(for: item.id)
 
         guard richPreviewText == nil else {

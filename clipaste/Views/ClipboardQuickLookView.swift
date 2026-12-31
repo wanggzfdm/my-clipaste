@@ -76,6 +76,7 @@ private struct ClipboardQuickLookTextContent: View {
     let item: ClipboardItem
     var viewModel: ClipboardViewModel
 
+    @State private var loadedFullText: String?
     @State private var highlightedAttr: NSAttributedString?
 
     private var isCodeContent: Bool {
@@ -83,7 +84,7 @@ private struct ClipboardQuickLookTextContent: View {
     }
 
     private var safeText: String {
-        let fullText = item.rawText ?? item.textPreview
+        let fullText = loadedFullText ?? item.rawText ?? item.textPreview
         if fullText.utf8.count > 200_000 {
             return String(fullText.prefix(100_000))
                 + "\n\n"
@@ -150,8 +151,19 @@ private struct ClipboardQuickLookTextContent: View {
             RoundedRectangle(cornerRadius: 12, style: .continuous)
                 .stroke(Color.primary.opacity(0.12), lineWidth: 1)
         }
-        .task(id: item.contentHash) {
-            highlightedAttr = await ClipboardQuickLookTextLoader.loadHighlightedText(for: item)
+        .task(id: "\(item.id.uuidString)-\(item.textPreview.hashValue)-\(item.rawText?.hashValue ?? 0)-\(item.hasRTF)") {
+            loadedFullText = nil
+            highlightedAttr = nil
+            async let fullTextTask = StorageManager.shared.loadPlainText(id: item.id)
+            async let highlightedTask = ClipboardQuickLookTextLoader.loadHighlightedText(for: item)
+            let (fullText, highlighted) = await (fullTextTask, highlightedTask)
+            guard !Task.isCancelled else { return }
+            loadedFullText = fullText
+            if let highlighted, highlighted.string.count >= (fullText?.count ?? 0) {
+                highlightedAttr = highlighted
+            } else {
+                highlightedAttr = nil
+            }
         }
     }
 }

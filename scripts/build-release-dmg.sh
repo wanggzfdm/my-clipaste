@@ -94,9 +94,9 @@ derive_release_build_number() {
   fi
 
   if [[ "$RELEASE_TAG" =~ ^v?([0-9]+)\.([0-9]+)(\.([0-9]+))?$ ]]; then
-    local major="${BASH_REMATCH[1]}"
-    local minor="${BASH_REMATCH[2]}"
-    local patch="${BASH_REMATCH[4]:-0}"
+    local major="10#${BASH_REMATCH[1]}"
+    local minor="10#${BASH_REMATCH[2]}"
+    local patch="10#${BASH_REMATCH[4]:-0}"
     printf '%s\n' "$(( major * 10000 + minor * 100 + patch ))"
     return
   fi
@@ -180,7 +180,13 @@ fi
 
 cleanup() {
   detach_dmg_if_mounted
+  security default-keychain -d user -s login.keychain-db >/dev/null 2>&1 || true
+  security list-keychains -d user -s login.keychain-db >/dev/null 2>&1 || true
   security delete-keychain "$KEYCHAIN_PATH" >/dev/null 2>&1 || true
+  rm -f "$PROFILE_INSTALL_DIR/ci-release.provisionprofile"
+  if [[ -n "${PROFILE_UUID:-}" ]]; then
+    rm -f "$PROFILE_INSTALL_DIR/${PROFILE_UUID}.provisionprofile"
+  fi
   rm -f "$CERT_PATH" "$APPSTORE_CONNECT_KEY_PATH" "$EXPORT_OPTIONS_PLIST" "$PROFILE_METADATA_PLIST" "$ZIP_NOTARIZATION_PATH" "$DMG_RW_PATH"
   rm -rf "$DMG_MOUNT_DIR"
 }
@@ -234,24 +240,28 @@ create_styled_dmg() {
 
   chflags hidden "$DMG_MOUNT_DIR/.background" || true
 
-  osascript <<EOF
-set mountFolder to POSIX file "$DMG_MOUNT_DIR" as alias
-tell application "Finder"
-  open mountFolder
-  set current view of container window of mountFolder to icon view
-  set toolbar visible of container window of mountFolder to false
-  set statusbar visible of container window of mountFolder to false
-  set bounds of container window of mountFolder to {120, 120, 880, 600}
-  set theViewOptions to icon view options of container window of mountFolder
-  set arrangement of theViewOptions to not arranged
-  set icon size of theViewOptions to 108
-  set background picture of theViewOptions to file ".background:$background_name" of mountFolder
-  set position of item "$APP_NAME.app" of mountFolder to {230, 250}
-  set position of item "Applications" of mountFolder to {530, 250}
-  update mountFolder without registering applications
-  delay 1
-  close container window of mountFolder
-end tell
+  osascript - "$DMG_MOUNT_DIR" "$background_name" "$APP_NAME" <<'EOF'
+on run argv
+  set mountFolder to POSIX file (item 1 of argv) as alias
+  set backgroundName to item 2 of argv
+  set appBundleName to (item 3 of argv) & ".app"
+  tell application "Finder"
+    open mountFolder
+    set current view of container window of mountFolder to icon view
+    set toolbar visible of container window of mountFolder to false
+    set statusbar visible of container window of mountFolder to false
+    set bounds of container window of mountFolder to {120, 120, 880, 600}
+    set theViewOptions to icon view options of container window of mountFolder
+    set arrangement of theViewOptions to not arranged
+    set icon size of theViewOptions to 108
+    set background picture of theViewOptions to file (".background:" & backgroundName) of mountFolder
+    set position of item appBundleName of mountFolder to {230, 250}
+    set position of item "Applications" of mountFolder to {530, 250}
+    update mountFolder without registering applications
+    delay 1
+    close container window of mountFolder
+  end tell
+end run
 EOF
 
   sync
@@ -285,8 +295,12 @@ install_profile() {
   cp "$source_path" "$PROVISIONING_PROFILE_PATH"
 }
 
-printf '%s' "$BUILD_CERTIFICATE_BASE64" | base64 --decode > "$CERT_PATH"
-printf '%s' "$APPLE_API_KEY_BASE64" | base64 --decode > "$APPSTORE_CONNECT_KEY_PATH"
+(
+  umask 077
+  printf '%s' "$BUILD_CERTIFICATE_BASE64" | base64 --decode > "$CERT_PATH"
+  printf '%s' "$APPLE_API_KEY_BASE64" | base64 --decode > "$APPSTORE_CONNECT_KEY_PATH"
+)
+chmod 600 "$CERT_PATH" "$APPSTORE_CONNECT_KEY_PATH"
 
 mkdir -p "$PROFILE_INSTALL_DIR"
 printf '%s' "$BUILD_PROVISION_PROFILE_BASE64" | base64 --decode > "$PROVISIONING_PROFILE_PATH"
@@ -333,6 +347,8 @@ archive_args=(
   CURRENT_PROJECT_VERSION="$RELEASE_BUILD_NUMBER"
   CODE_SIGN_STYLE=Manual
   CODE_SIGN_IDENTITY="$SIGNING_IDENTITY"
+  CODE_SIGN_ENTITLEMENTS="clipaste/clipaste-release.entitlements"
+  PROVISIONING_PROFILE_SPECIFIER="$PROFILE_NAME"
   CLIPASTE_RELEASE_PROFILE_SPECIFIER="$PROFILE_NAME"
   DEVELOPMENT_TEAM="$APPLE_TEAM_ID"
   OTHER_CODE_SIGN_FLAGS="--keychain $KEYCHAIN_PATH"
@@ -353,31 +369,25 @@ APP_BUNDLE_IDENTIFIER="$(
   "$ARCHIVED_APP_PATH/Contents/Info.plist"
 )"
 
-cat > "$EXPORT_OPTIONS_PLIST" <<EOF
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-  <key>destination</key>
-  <string>export</string>
-  <key>method</key>
-  <string>developer-id</string>
-  <key>provisioningProfiles</key>
-  <dict>
-    <key>${APP_BUNDLE_IDENTIFIER}</key>
-    <string>${PROFILE_UUID}</string>
-  </dict>
-  <key>signingCertificate</key>
-  <string>${SIGNING_IDENTITY}</string>
-  <key>signingStyle</key>
-  <string>manual</string>
-  <key>stripSwiftSymbols</key>
-  <true/>
-  <key>teamID</key>
-  <string>${APPLE_TEAM_ID}</string>
-</dict>
-</plist>
-EOF
+python3 - "$EXPORT_OPTIONS_PLIST" "$APP_BUNDLE_IDENTIFIER" "$PROFILE_UUID" "$SIGNING_IDENTITY" "$APPLE_TEAM_ID" <<'PY'
+import plistlib
+import sys
+
+out_path, bundle_id, profile_uuid, signing_identity, team_id = sys.argv[1:6]
+payload = {
+    "destination": "export",
+    "method": "developer-id",
+    "provisioningProfiles": {
+        bundle_id: profile_uuid,
+    },
+    "signingCertificate": signing_identity,
+    "signingStyle": "manual",
+    "stripSwiftSymbols": True,
+    "teamID": team_id,
+}
+with open(out_path, "wb") as fh:
+    plistlib.dump(payload, fh)
+PY
 
 export_args=(
   xcodebuild

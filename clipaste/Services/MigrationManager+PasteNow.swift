@@ -25,11 +25,20 @@ extension MigrationManager {
         from fileURL: URL,
         configuration: JSONExtractorConfiguration
     ) throws -> [MigratedClipboardRow] {
+        let maximumJSONByteCount = 128 * 1024 * 1024
+        if let fileSize = (try? fileURL.resourceValues(forKeys: [.fileSizeKey]))?.fileSize,
+           fileSize > maximumJSONByteCount {
+            throw MigrationError.unableToReadJSON("JSON 文件过大（超过 128 MB）")
+        }
+
         let data: Data
         do {
             data = try Data(contentsOf: fileURL)
         } catch {
             throw MigrationError.unableToReadJSON(error.localizedDescription)
+        }
+        guard data.count <= maximumJSONByteCount else {
+            throw MigrationError.unableToReadJSON("JSON 文件过大（超过 128 MB）")
         }
 
         let jsonObject: Any
@@ -67,7 +76,7 @@ extension MigrationManager {
             }
 
         case let dictionary as [String: Any]:
-            let resolvedGroupName = firstStringValue(
+            let resolvedGroupName = directStringValue(
                 in: dictionary,
                 matching: Set(configuration.groupNameKeys)
             ).flatMap(sanitizeOptionalString(_:)) ?? inheritedGroupName
@@ -99,6 +108,18 @@ extension MigrationManager {
         default:
             break
         }
+    }
+
+    nonisolated static func directStringValue(
+        in dictionary: [String: Any],
+        matching keys: Set<String>
+    ) -> String? {
+        for (key, value) in dictionary {
+            if keys.contains(key.lowercased()), let stringValue = value as? String {
+                return stringValue
+            }
+        }
+        return nil
     }
 
     nonisolated static func makeJSONRow(

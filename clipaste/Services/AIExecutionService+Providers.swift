@@ -68,12 +68,23 @@ extension AIExecutionService {
         return trimmed
     }
 
-    func sendGemini(messages: [AIChatMessage], configuration: AIConfiguration) async throws -> String {
-        var endpoint = configuration.endpoint.isEmpty ? configuration.providerType.defaultEndpoint : configuration.endpoint
-        if endpoint.hasSuffix("/") == false { endpoint += "/" }
-        endpoint += "\(configuration.model):generateContent"
+    private func geminiEndpointURL(for configuration: AIConfiguration) -> URL? {
+        let baseEndpoint = configuration.endpoint.isEmpty ? configuration.providerType.defaultEndpoint : configuration.endpoint
+        let model = configuration.model.isEmpty ? (configuration.providerType.defaultModels.first ?? "") : configuration.model
+        guard !model.isEmpty,
+              var components = URLComponents(string: baseEndpoint) else {
+            return nil
+        }
+        var path = components.path
+        if !path.hasSuffix("/") { path += "/" }
+        path += "\(model):generateContent"
+        components.path = path
+        guard let composed = components.string else { return nil }
+        return AIEndpointPolicy.validatedURL(from: composed)
+    }
 
-        guard let url = AIEndpointPolicy.validatedURL(from: endpoint) else {
+    func sendGemini(messages: [AIChatMessage], configuration: AIConfiguration) async throws -> String {
+        guard let url = geminiEndpointURL(for: configuration) else {
             throw AIExecutionError.invalidEndpoint
         }
 
@@ -183,11 +194,7 @@ extension AIExecutionService {
     }
 
     func sendGeminiVision(prompt: String, mediaType: String, base64: String, configuration: AIConfiguration) async throws -> String {
-        var endpoint = configuration.endpoint.isEmpty ? configuration.providerType.defaultEndpoint : configuration.endpoint
-        if endpoint.hasSuffix("/") == false { endpoint += "/" }
-        endpoint += "\(configuration.model):generateContent"
-
-        guard let url = AIEndpointPolicy.validatedURL(from: endpoint) else { throw AIExecutionError.invalidEndpoint }
+        guard let url = geminiEndpointURL(for: configuration) else { throw AIExecutionError.invalidEndpoint }
 
         var request = URLRequest(url: url)
         request.httpMethod = "POST"

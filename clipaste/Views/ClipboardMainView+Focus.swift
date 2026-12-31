@@ -131,7 +131,7 @@ extension ClipboardMainView {
             return
         }
 
-        let stringLength = textView.string.count
+        let stringLength = (textView.string as NSString).length
         textView.setSelectedRange(NSRange(location: stringLength, length: 0))
     }
 

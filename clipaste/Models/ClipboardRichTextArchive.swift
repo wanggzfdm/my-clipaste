@@ -124,8 +124,11 @@ struct ClipboardRichTextArchive: Codable, Sendable {
 
     nonisolated
     static func fromPasteboardItem(_ pasteboardItem: NSPasteboardItem) -> ClipboardRichTextArchive? {
+        let maximumRepresentationByteCount = 16 * 1024 * 1024
         let representations: [Representation] = supportedPasteboardTypes.compactMap { pasteboardType in
-            guard let data = pasteboardItem.data(forType: pasteboardType), data.isEmpty == false else {
+            guard let data = pasteboardItem.data(forType: pasteboardType),
+                  data.isEmpty == false,
+                  data.count <= maximumRepresentationByteCount else {
                 return nil
             }
 

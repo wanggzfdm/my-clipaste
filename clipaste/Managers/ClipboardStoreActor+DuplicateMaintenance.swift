@@ -2,7 +2,7 @@ import Foundation
 import SwiftData
 
 extension ClipboardStoreActor {
-    func repairDuplicateRecords() -> Int {
+    func repairDuplicateRecords() async -> (repaired: Int, succeeded: Bool) {
         do {
             var counts: [String: Int] = [:]
             var rawHashes: [String: Set<String>] = [:]
@@ -13,6 +13,7 @@ extension ClipboardStoreActor {
             var offset = 0
 
             while true {
+                guard !Task.isCancelled else { return (0, false) }
                 var descriptor = FetchDescriptor<ClipboardRecord>(
                     sortBy: [
                         SortDescriptor(\.timestamp, order: .reverse),
@@ -37,40 +38,51 @@ extension ClipboardStoreActor {
             }
 
             let duplicateHashes = counts.compactMap { $0.value > 1 ? $0.key : nil }
-            guard duplicateHashes.isEmpty == false else { return 0 }
+            guard duplicateHashes.isEmpty == false else { return (0, true) }
 
             var repairedCount = 0
+            var deletedIDs: [UUID] = []
 
             for hash in duplicateHashes {
+                guard !Task.isCancelled else { return (repairedCount, false) }
+                var combinedDuplicates: [ClipboardRecord] = []
                 for storedHash in rawHashes[hash] ?? [] {
                     let dupDescriptor = FetchDescriptor<ClipboardRecord>(
                         predicate: #Predicate<ClipboardRecord> { record in
                             record.contentHash == storedHash
                         }
                     )
-                    let duplicates = (try? modelContext.fetch(dupDescriptor)) ?? []
-                    guard duplicates.count > 1 else { continue }
-
-                    let orderedRecords = duplicates.sorted(by: shouldPreferSurvivor)
-                    guard let survivor = orderedRecords.first else { continue }
-                    for duplicate in orderedRecords.dropFirst() {
-                        merge(duplicate, into: survivor)
-                        modelContext.delete(duplicate)
-                        repairedCount += 1
-                    }
-                    survivor.contentHash = hash
+                    let fetched = try modelContext.fetch(dupDescriptor)
+                    combinedDuplicates.append(contentsOf: fetched)
                 }
+                guard combinedDuplicates.count > 1 else { continue }
+
+                let orderedRecords = combinedDuplicates.sorted(by: shouldPreferSurvivor)
+                guard let survivor = orderedRecords.first else { continue }
+                for duplicate in orderedRecords.dropFirst() where duplicate.id != survivor.id {
+                    merge(duplicate, into: survivor)
+                    deletedIDs.append(duplicate.id)
+                    modelContext.delete(duplicate)
+                    repairedCount += 1
+                }
+                survivor.contentHash = hash
             }
 
             if repairedCount > 0 {
                 try markSyncAnchorUpdated()
                 try modelContext.save()
+                if !deletedIDs.isEmpty {
+                    let indexed = await ClipboardSearchIndexer.shared.delete(ids: deletedIDs)
+                    if !indexed {
+                        await ClipboardSearchIndexer.shared.requestRebuild()
+                    }
+                }
             }
 
-            return repairedCount
+            return (repairedCount, true)
         } catch {
             print("❌ [ClipboardStoreActor] 修复重复记录失败: \(error)")
-            return 0
+            return (0, false)
         }
     }
 

@@ -22,7 +22,7 @@ struct SystemLinkMetadataHostResolver: LinkMetadataHostResolving {
 
     nonisolated func addresses(for host: String) -> [LinkMetadataResolvedAddress] {
         var hints = addrinfo(
-            ai_flags: AI_ADDRCONFIG,
+            ai_flags: 0,
             ai_family: AF_UNSPEC,
             ai_socktype: SOCK_STREAM,
             ai_protocol: IPPROTO_TCP,
@@ -99,6 +99,33 @@ enum LinkMetadataNetworkPolicy {
             logger.warning("Blocked a redirected link metadata request whose destination was not exclusively public")
         }
         return isAllowed
+    }
+
+    nonisolated static func isSafeForAutomaticMetadataFetch(_ url: URL) -> Bool {
+        guard syntacticallyAllowedURL(url),
+              let components = URLComponents(url: url, resolvingAgainstBaseURL: false) else {
+            return false
+        }
+        guard let queryItems = components.queryItems, queryItems.isEmpty == false else {
+            return true
+        }
+        let sensitiveKeywords: Set<String> = [
+            "token", "access_token", "auth", "key", "api_key", "apikey",
+            "secret", "password", "passwd", "pwd", "reset", "verify",
+            "confirm", "unsubscribe", "magic", "invite", "signature", "sig",
+            "credential", "session", "jwt", "otp", "oauth"
+        ]
+        for item in queryItems {
+            let name = item.name.lowercased()
+            if sensitiveKeywords.contains(name) {
+                return false
+            }
+            let tokens = name.split { $0 == "_" || $0 == "-" || $0 == "." }.map(String.init)
+            if tokens.contains(where: { sensitiveKeywords.contains($0) }) {
+                return false
+            }
+        }
+        return true
     }
 
     nonisolated static func syntacticallyAllowedURL(_ url: URL) -> Bool {

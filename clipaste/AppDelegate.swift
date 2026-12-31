@@ -25,6 +25,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     private var statusBarController: StatusBarController?
     private var wasLaunchedAtLoginItem = false
     private var hasCompletedDeferredStartupWork = false
+    private var hasStartedUpdater = false
 
     private func normalizedAppLanguageStorageRaw() -> String {
         let raw = UserDefaults.standard.string(forKey: "appLanguage") ?? ""
@@ -55,6 +56,10 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
         registerGlobalShortcutsIfNeeded()
         performDeferredStartupWorkIfNeeded()
+        scheduleUpdaterStartupIfNeeded()
+        Task.detached(priority: .utility) {
+            ImageEditWindowManager.cleanupStaleTemporaryFiles()
+        }
 
         lastObservedAppLanguageRaw = normalizedAppLanguageStorageRaw()
 
@@ -108,6 +113,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        ClipboardMonitor.shared.stopMonitoring()
+        ImageEditWindowManager.shared.cleanup()
         ScreenPinViewModel.shared.closeAll()
     }
 
@@ -171,8 +178,14 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             ClipboardPanelManager.shared.preparePanelIfNeeded()
         }
 
+        scheduleUpdaterStartupIfNeeded()
+    }
+
+    private func scheduleUpdaterStartupIfNeeded() {
+        guard !hasStartedUpdater else { return }
+        hasStartedUpdater = true
         // Sparkle 在 menubar/accessory 场景下不适合跟冷启动抢主线程和窗口时序；
-        // 延后启动即可保留更新能力，同时避开登录项自动启动路径。
+        // 延后启动即可保留更新能力，同时在登录项自启场景下也不会永远跳过自动更新。
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
             AppUpdateViewModel.shared.start()
         }

@@ -46,7 +46,7 @@ final class AIConversationWindowManager: NSObject, NSWindowDelegate {
         window.makeMain()
         NSApp.activate(ignoringOtherApps: true)
 
-        TypeToSearchService.shared.isPaused = true
+        TypeToSearchService.shared.beginPause("ai-conversation-window")
     }
 
     func close(windowID: String) {
@@ -56,7 +56,7 @@ final class AIConversationWindowManager: NSObject, NSWindowDelegate {
         openWindows.removeValue(forKey: windowID)
 
         if openWindows.isEmpty {
-            TypeToSearchService.shared.isPaused = false
+            TypeToSearchService.shared.endPause("ai-conversation-window")
         }
     }
 
@@ -68,7 +68,7 @@ final class AIConversationWindowManager: NSObject, NSWindowDelegate {
 
         openWindows.removeValue(forKey: windowID)
         if openWindows.isEmpty {
-            TypeToSearchService.shared.isPaused = false
+            TypeToSearchService.shared.endPause("ai-conversation-window")
         }
     }
 }

@@ -94,9 +94,8 @@ extension StorageManager {
 
     nonisolated
     func performAutoCleanup(before expirationDate: Date) {
-        let container = self.container
+        let actor = self.storeActor
         spawnTrackedTask(priority: .utility) {
-            let actor = ClipboardStoreActor(modelContainer: container)
             await actor.cleanUpExpiredRecords(before: expirationDate)
         }
     }
@@ -119,14 +118,13 @@ extension StorageManager {
 
     nonisolated
     func processOCRForImage(hash: String, imageData: Data) {
+        let actor = self.storeActor
         spawnTrackedTask(priority: .background) {
-            let container = self.container
-            let ocrActor = ClipboardStoreActor(modelContainer: container)
-            guard let loadedData = await ocrActor.loadImageDataByHash(hash: hash) else { return }
+            guard let loadedData = await actor.loadImageDataByHash(hash: hash) else { return }
             guard let text = await OCREngine.extractText(from: loadedData) else { return }
             guard Task.isCancelled == false else { return }
 
-            await ocrActor.updateRecordWithOCRText(hash: hash, text: text)
+            await actor.updateRecordWithOCRText(hash: hash, text: text)
             guard Task.isCancelled == false else { return }
 
             await MainActor.run {
@@ -144,15 +142,14 @@ extension StorageManager {
 
     nonisolated
     func processLinkMetadata(hash: String, urlString: String) {
+        let actor = self.storeActor
         spawnTrackedTask(priority: .background, linkMetadataHash: hash) {
             let (title, iconData) = await LinkMetadataEngine.fetchMetadata(for: urlString)
             guard Task.isCancelled == false else { return }
 
             let fetchedMetadata = title != nil || iconData != nil
             if fetchedMetadata {
-                let container = self.container
-                let linkActor = ClipboardStoreActor(modelContainer: container)
-                await linkActor.updateRecordWithLinkMetadata(hash: hash, title: title, iconData: iconData)
+                await actor.updateRecordWithLinkMetadata(hash: hash, title: title, iconData: iconData)
             }
             guard Task.isCancelled == false else { return }
 
@@ -184,12 +181,11 @@ extension StorageManager {
 
     nonisolated
     func processSyntaxHighlight(hash: String, text: String) {
+        let actor = self.storeActor
         spawnTrackedTask(priority: .background) {
             guard let rtfData = await SyntaxHighlightService.shared.processAndHighlight(text: text) else { return }
             guard Task.isCancelled == false else { return }
-            let container = self.container
-            let highlightActor = ClipboardStoreActor(modelContainer: container)
-            await highlightActor.updateRecordWithRTFData(hash: hash, rtfData: rtfData)
+            await actor.updateRecordWithRTFData(hash: hash, rtfData: rtfData)
             guard Task.isCancelled == false else { return }
 
             await MainActor.run {

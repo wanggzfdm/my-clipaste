@@ -15,7 +15,7 @@ extension MigrationManager {
     nonisolated static func readEcoPasteSQLiteRows(from fileURL: URL) throws -> [MigratedClipboardRow] {
         let temporaryFileURL = try copyToTemporaryLocation(from: fileURL)
         defer {
-            try? FileManager.default.removeItem(at: temporaryFileURL)
+            removeTemporaryDatabase(at: temporaryFileURL)
         }
 
         let database = try openImmutableDatabase(at: temporaryFileURL)

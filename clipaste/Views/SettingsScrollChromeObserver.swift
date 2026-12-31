@@ -12,23 +12,46 @@ struct SettingsScrollChromeObserver: NSViewRepresentable {
     }
 
     final class TrackingView: NSView {
+        nonisolated(unsafe) private var pendingWorkItems: [DispatchWorkItem] = []
+
+        deinit {
+            pendingWorkItems.forEach { $0.cancel() }
+            pendingWorkItems.removeAll()
+        }
+
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
+            guard window != nil else {
+                cancelPendingWorkItems()
+                return
+            }
             scheduleApply()
         }
 
         override func viewDidMoveToSuperview() {
             super.viewDidMoveToSuperview()
+            guard superview != nil else {
+                cancelPendingWorkItems()
+                return
+            }
             scheduleApply()
         }
 
         func scheduleApply() {
+            cancelPendingWorkItems()
             let delays: [TimeInterval] = [0, 0.05, 0.2]
             for delay in delays {
-                DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+                let item = DispatchWorkItem { [weak self] in
                     self?.applyScrollChromeHidden()
                 }
+                pendingWorkItems.append(item)
+                DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: item)
             }
+        }
+
+        private func cancelPendingWorkItems() {
+            pendingWorkItems.forEach { $0.cancel() }
+            pendingWorkItems.removeAll()
         }
 
         private func applyScrollChromeHidden() {

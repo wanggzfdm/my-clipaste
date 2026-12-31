@@ -102,6 +102,10 @@ struct ClipboardHeaderView: View {
         .onChange(of: showDeleteAlert) { _, isShowing in
             ClipboardPanelManager.shared.suppressHide = isShowing
         }
+        .onReceive(NotificationCenter.default.publisher(for: .openNewGroupPopoverIntent)) { _ in
+            newGroupEditor.prepareForCreate()
+            isShowingNewGroupPopover = true
+        }
     }
 
     @ViewBuilder

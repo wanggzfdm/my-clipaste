@@ -9,6 +9,7 @@ extension Notification.Name {
     static let focusSearchFieldIntent = Notification.Name("focusSearchFieldIntent")
     static let focusListIntent = Notification.Name("focusListIntent")
     static let toggleFavoriteSelectionIntent = Notification.Name("toggleFavoriteSelectionIntent")
+    static let openNewGroupPopoverIntent = Notification.Name("openNewGroupPopoverIntent")
 }
 
 /// 统一分组标识：将智能分类和用户分组抹平为同一类型，供游标引擎使用。
@@ -49,7 +50,12 @@ final class ClipboardViewModel {
     }
 
     var items: [ClipboardItem] = [] {
-        didSet { if !isDisplayedScopeCommitSuppressed { refreshFilterForDataOrScopeChange() } }
+        didSet {
+            rebuildItemIndexes()
+            if !isDisplayedScopeCommitSuppressed {
+                refreshFilterForDataOrScopeChange()
+            }
+        }
     }
     var displayedItemIDs: [UUID] = []
     var displayedItemsCache: [ClipboardItem] = []
@@ -66,7 +72,7 @@ final class ClipboardViewModel {
     var handledSearchResultScrollGeneration: UInt = 0
     var quickLookSelectedText: String? = nil
     var lastAutoCopiedQuickLookText: String? = nil
-    var quickLookSelectionCopyTask: Task<Void, Never>? = nil
+    @ObservationIgnored nonisolated(unsafe) var quickLookSelectionCopyTask: Task<Void, Never>? = nil
     var currentFilter: ClipboardContentType? = nil {
         didSet { if !isScopeRefreshSuppressed { refreshFilterForDataOrScopeChange() } }
     }
@@ -92,6 +98,7 @@ final class ClipboardViewModel {
     }
     var isScopeRefreshSuppressed = false
     var scopePresentationGeneration: UInt = 0
+    var scopeCommitGeneration: UInt = 0
     var isDisplayedScopeCommitSuppressed = false
     var draggedGroup: ClipboardGroupItem? = nil
     var titleEditorItem: ClipboardItem? = nil
@@ -174,6 +181,8 @@ final class ClipboardViewModel {
         operationNoticeHideTask?.cancel()
         filterTask?.cancel()
         searchDebounceTask?.cancel()
+        quickLookLoadTask?.cancel()
+        quickLookSelectionCopyTask?.cancel()
         autoPreviewTask?.cancel()
         if let keyDownMonitor {
             NSEvent.removeMonitor(keyDownMonitor)
@@ -182,5 +191,6 @@ final class ClipboardViewModel {
             NSEvent.removeMonitor(flagsChangedMonitor)
         }
         historyLoadTask?.cancel()
+        backgroundHistoryRefreshTask?.cancel()
     }
 }

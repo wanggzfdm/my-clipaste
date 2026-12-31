@@ -17,6 +17,7 @@ struct SettingsWindowObserver: NSViewRepresentable {
     private final class TrackingView: NSView {
         private let sidebarButtonTag = 9_421
         nonisolated(unsafe) private var pendingTitleWorkItem: DispatchWorkItem?
+        nonisolated(unsafe) private var pendingChromeWorkItems: [DispatchWorkItem] = []
         nonisolated(unsafe) private var localMouseMonitor: Any?
         nonisolated(unsafe) private var toolbarObservation: NSKeyValueObservation?
         private weak var observedWindow: NSWindow?
@@ -25,6 +26,8 @@ struct SettingsWindowObserver: NSViewRepresentable {
 
         deinit {
             pendingTitleWorkItem?.cancel()
+            pendingChromeWorkItems.forEach { $0.cancel() }
+            pendingChromeWorkItems.removeAll()
             toolbarObservation?.invalidate()
             MainActor.assumeIsolated {
                 stopObservingWindowClicks()
@@ -34,7 +37,15 @@ struct SettingsWindowObserver: NSViewRepresentable {
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
 
-            guard let window else { return }
+            guard let window else {
+                pendingTitleWorkItem?.cancel()
+                pendingTitleWorkItem = nil
+                cancelPendingChromeWorkItems()
+                toolbarObservation?.invalidate()
+                toolbarObservation = nil
+                stopObservingWindowClicks()
+                return
+            }
             observeWindowClicks(for: window)
             observeToolbarChanges(for: window)
             window.titleVisibility = .hidden
@@ -67,12 +78,20 @@ struct SettingsWindowObserver: NSViewRepresentable {
         }
 
         func scheduleToolbarChromeLayout() {
+            cancelPendingChromeWorkItems()
             let delays: [TimeInterval] = [0, 0.05, 0.2, 0.5, 1.0]
             for delay in delays {
-                DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+                let item = DispatchWorkItem { [weak self] in
                     self?.refreshToolbarChrome()
                 }
+                pendingChromeWorkItems.append(item)
+                DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: item)
             }
+        }
+
+        private func cancelPendingChromeWorkItems() {
+            pendingChromeWorkItems.forEach { $0.cancel() }
+            pendingChromeWorkItems.removeAll()
         }
 
         private func applyWindowTitleIfNeeded() {

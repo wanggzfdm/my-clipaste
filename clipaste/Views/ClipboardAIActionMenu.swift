@@ -100,22 +100,53 @@ struct ClipboardAIActionMenuSnapshot<MenuLabel: View>: View {
     }
 }
 
+@MainActor
+private final class MenuTrackingCoordinator {
+    static let shared = MenuTrackingCoordinator()
+
+    private(set) var isTracking = false
+    nonisolated(unsafe) private var observers: [NSObjectProtocol] = []
+
+    private init() {
+        let center = NotificationCenter.default
+        observers = [
+            center.addObserver(
+                forName: NSMenu.didBeginTrackingNotification,
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    self?.isTracking = true
+                }
+            },
+            center.addObserver(
+                forName: NSMenu.didEndTrackingNotification,
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    self?.isTracking = false
+                }
+            }
+        ]
+    }
+
+    deinit {
+        let center = NotificationCenter.default
+        observers.forEach { center.removeObserver($0) }
+    }
+}
+
 extension View {
     /// Freeze hover-driven state while any `NSMenu` is tracking (context menus / nested menus).
+    /// 使用全局单例监听而非逐卡片 `.onReceive`，避免打开任意菜单触发所有可见卡片重绘。
     func freezingHoverWhileMenuTracking(
         isMenuTracking: Binding<Bool>,
         onHoverChange: @escaping (Bool) -> Void
     ) -> some View {
-        self
-            .onReceive(NotificationCenter.default.publisher(for: NSMenu.didBeginTrackingNotification)) { _ in
-                isMenuTracking.wrappedValue = true
-            }
-            .onReceive(NotificationCenter.default.publisher(for: NSMenu.didEndTrackingNotification)) { _ in
-                isMenuTracking.wrappedValue = false
-            }
-            .onHover { hovering in
-                guard isMenuTracking.wrappedValue == false else { return }
-                onHoverChange(hovering)
-            }
+        self.onHover { hovering in
+            guard MenuTrackingCoordinator.shared.isTracking == false else { return }
+            onHoverChange(hovering)
+        }
     }
 }

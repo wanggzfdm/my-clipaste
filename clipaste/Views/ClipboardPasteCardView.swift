@@ -14,10 +14,16 @@ struct ClipboardPasteCardView: View, Equatable {
     var isListScrolling: Bool = false
     /// Popover 绑定依赖此 prop：.equatable() 时若不纳入比较，空格预览会卡住直到其它 props 变化。
     var isQuickLookPresented: Bool = false
+    var linkDisplayMode: ClipboardLinkDisplayMode = .rich
 
     static func == (lhs: ClipboardPasteCardView, rhs: ClipboardPasteCardView) -> Bool {
         lhs.item.id == rhs.item.id
             && lhs.item.contentHash == rhs.item.contentHash
+            && lhs.item.textPreview == rhs.item.textPreview
+            && lhs.item.rawText == rhs.item.rawText
+            && lhs.item.linkTitle == rhs.item.linkTitle
+            && lhs.item.timestamp == rhs.item.timestamp
+            && lhs.item.groupIDs == rhs.item.groupIDs
             && lhs.item.isPinned == rhs.item.isPinned
             && lhs.item.customTitle == rhs.item.customTitle
             && lhs.item.hasRTF == rhs.item.hasRTF
@@ -28,8 +34,10 @@ struct ClipboardPasteCardView: View, Equatable {
             && lhs.quickPasteIndex == rhs.quickPasteIndex
             && lhs.isListScrolling == rhs.isListScrolling
             && lhs.isQuickLookPresented == rhs.isQuickLookPresented
+            && lhs.linkDisplayMode == rhs.linkDisplayMode
     }
     
+    @Environment(ScreenPinViewModel.self) private var screenPinViewModel
     @Environment(\.shouldDisableAnimations) private var shouldDisableAnimations
     @Environment(\.colorScheme) private var colorScheme
 
@@ -37,6 +45,10 @@ struct ClipboardPasteCardView: View, Equatable {
     @State private var isMenuTracking = false
     @State private var richPreviewText: AttributedString?
     @AppStorage("appAccentColor") private var appAccentColor: AppAccentColor = .defaultValue
+
+    private var isScreenPinDragActive: Bool {
+        screenPinViewModel.isEnabled && item.isScreenPinEligible
+    }
 
     private var previewText: String {
         if let preview = item.previewText, !preview.isEmpty { return preview }
@@ -71,7 +83,6 @@ struct ClipboardPasteCardView: View, Equatable {
     private var timestampHelpText: String {
         item.timestamp.formatted(
             .dateTime
-                .locale(Locale(identifier: "zh-Hans"))
                 .year()
                 .month(.wide)
                 .day()
@@ -226,12 +237,19 @@ struct ClipboardPasteCardView: View, Equatable {
         } preview: {
             ClipboardDragPreview(item: item)
         }
+        .overlay(alignment: .topTrailing) {
+            ScreenPinIconDragTarget(isActive: isScreenPinDragActive) { screenPoint in
+                screenPinViewModel.createPin(for: item, at: screenPoint)
+            }
+            .frame(width: Layout.headerHeight + 2, height: Layout.headerHeight + 2)
+            .padding(.trailing, -2)
+        }
 
         .popover(
             isPresented: Binding(
-                get: { viewModel.quickLookItem?.id == item.id },
+                get: { isQuickLookPresented },
                 set: { isPresented in
-                    if !isPresented {
+                    if !isPresented, viewModel.quickLookItem?.id == item.id {
                         viewModel.dismissQuickLook()
                     }
                 }
@@ -427,7 +445,7 @@ struct ClipboardPasteCardView: View, Equatable {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         } else if item.isFastLink {
-            switch viewModel.settingsViewModel.linkDisplayMode {
+            switch linkDisplayMode {
             case .rich:
                 ClipboardLinkPreviewCardView(
                     viewModel: ClipboardLinkPreviewViewModel(item: item),
@@ -441,8 +459,8 @@ struct ClipboardPasteCardView: View, Equatable {
             }
         } else {
             // ── 普通文本（含代码）：▄▀ ListRenderEngine 缓存优先
-            if let richPreviewText {
-                Text(richPreviewText)
+            if let displayedRichPreviewText {
+                Text(displayedRichPreviewText)
                     .foregroundStyle(primaryContentTextColor)
                     .lineSpacing(3)
                     .lineLimit(10)
@@ -466,6 +484,11 @@ struct ClipboardPasteCardView: View, Equatable {
 
     // MARK: - Helpers
 
+    private var displayedRichPreviewText: AttributedString? {
+        guard searchHighlight.isEmpty else { return nil }
+        return richPreviewText ?? ListRenderEngine.shared.cachedText(for: item.id)
+    }
+
     private var isCodeContent: Bool {
         item.contentType == .code
     }
@@ -478,7 +501,6 @@ struct ClipboardPasteCardView: View, Equatable {
             && isQuickPasteModifierHeld == false
     }
 
-    @ViewBuilder
     @MainActor
     private func refreshRichPreviewText() async {
         guard searchHighlight.isEmpty else {
@@ -596,7 +618,7 @@ private enum ClipboardCardSourcePalette {
     }
 
     private static func resolvedColor(storedHex: String?, image: NSImage?) -> NSColor? {
-        if let color = storedHex.flatMap(parseHexColor(_:)) {
+        if let color = storedHex.flatMap({ parseHexColor($0) }) {
             return normalizedHeaderColor(from: color)
         }
 

@@ -16,7 +16,7 @@ class ClipboardLocalStorePreflightSourceTests(unittest.TestCase):
         self.assertIn("ZDELETEDBYDEVICE", source)
         self.assertIn("WHERE ZDELETEDBYDEVICE IS NULL", source)
         self.assertIn("fileExists(atPath: storeURL.path)", source)
-        self.assertNotIn("clipboard-cloud.store", source)
+        self.assertIn("makeRetiredCloudMigrationContainer", source)
 
     def test_model_field_remains_nonoptional(self):
         source = MODEL.read_text()

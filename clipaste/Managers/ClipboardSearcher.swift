@@ -14,7 +14,7 @@ actor ClipboardSearcher {
             guard !ClipboardSearchResultPolicy.shouldFallbackAfterFetchFailure(fetched), case let .success(records) = fetched else {
                 return fallbackSearch(query, fetchLimit: fetchLimit, offset: offset)
             }
-            let byID = Dictionary(uniqueKeysWithValues: records.map { ($0.id, $0) })
+            let byID = Dictionary(records.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
             return ids.compactMap { byID[$0] }.map(ClipboardRecordSnapshot.makeFromRecord).map(StorageManager.makeClipboardItem)
         }
         return fallbackSearch(query, fetchLimit: fetchLimit, offset: offset)
@@ -116,6 +116,8 @@ actor ClipboardSearcher {
         } else {
             let predicate = #Predicate<ClipboardRecord> { record in
                 (record.plainText?.localizedStandardContains(query) == true) ||
+                (record.customTitle?.localizedStandardContains(query) == true) ||
+                (record.linkTitle?.localizedStandardContains(query) == true) ||
                 (record.appLocalizedName?.localizedStandardContains(query) == true)
             }
 

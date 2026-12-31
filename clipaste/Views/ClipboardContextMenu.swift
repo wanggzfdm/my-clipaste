@@ -203,7 +203,7 @@ extension View {
             Divider()
 
             Button {
-                print("trigger new group popover")
+                NotificationCenter.default.post(name: .openNewGroupPopoverIntent, object: nil)
             } label: {
                 Label("New Group…", systemImage: "plus")
             }

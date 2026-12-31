@@ -64,23 +64,38 @@ final class AppIconManager {
     }
 
     static func pngData(from image: NSImage, pixelSize: CGFloat = syncedIconPixelSize) -> Data? {
-        let targetSize = NSSize(width: pixelSize, height: pixelSize)
-        let outputImage = NSImage(size: targetSize)
+        let intSize = max(1, Int(pixelSize.rounded()))
+        guard let bitmap = NSBitmapImageRep(
+            bitmapDataPlanes: nil,
+            pixelsWide: intSize,
+            pixelsHigh: intSize,
+            bitsPerSample: 8,
+            samplesPerPixel: 4,
+            hasAlpha: true,
+            isPlanar: false,
+            colorSpaceName: .deviceRGB,
+            bytesPerRow: 0,
+            bitsPerPixel: 0
+        ) else {
+            return nil
+        }
+        bitmap.size = NSSize(width: pixelSize, height: pixelSize)
 
-        outputImage.lockFocus()
-        NSGraphicsContext.current?.imageInterpolation = .high
+        guard let context = NSGraphicsContext(bitmapImageRep: bitmap) else {
+            return nil
+        }
+
+        NSGraphicsContext.saveGraphicsState()
+        defer { NSGraphicsContext.restoreGraphicsState() }
+        NSGraphicsContext.current = context
+        context.imageInterpolation = .high
         image.draw(
-            in: NSRect(origin: .zero, size: targetSize),
+            in: NSRect(origin: .zero, size: bitmap.size),
             from: .zero,
             operation: .copy,
             fraction: 1
         )
-        outputImage.unlockFocus()
-
-        guard let tiffData = outputImage.tiffRepresentation,
-              let bitmap = NSBitmapImageRep(data: tiffData) else {
-            return nil
-        }
+        context.flushGraphics()
 
         return bitmap.representation(using: .png, properties: [:])
     }

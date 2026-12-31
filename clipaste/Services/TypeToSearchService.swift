@@ -14,9 +14,23 @@ final class TypeToSearchService {
 
     // MARK: - 外部同步的状态
 
-    /// 由上层控制：当存在带有文本输入的二级窗口/面板时置 true，
-    /// 此时所有按键直接放行，不执行任何拦截和强制聚焦操作。
-    var isPaused: Bool = false
+    private var pauseTokens: Set<String> = []
+    private var legacyIsPaused: Bool = false
+
+    /// 由上层控制：当存在带有文本输入的二级窗口/面板时暂停拦截。
+    /// 多个窗口应优先使用 `beginPause(_:)` / `endPause(_:)` 独立 token 避免互相覆盖。
+    var isPaused: Bool {
+        get { legacyIsPaused || !pauseTokens.isEmpty }
+        set { legacyIsPaused = newValue }
+    }
+
+    func beginPause(_ token: String) {
+        pauseTokens.insert(token)
+    }
+
+    func endPause(_ token: String) {
+        pauseTokens.remove(token)
+    }
 
     /// 由 View 层实时同步：当搜索框获得焦点时置 true，
     /// 此时所有按键直接放行给 TextField 原生处理。

@@ -122,6 +122,7 @@ struct ClipboardVerticalListView: View {
                                     sourceIndex: index,
                                     coordinateSpaceName: quickPasteCoordinateSpaceName
                                 )
+                                .transition(.opacity)
                             }
                         }
                     }
@@ -159,6 +160,10 @@ struct ClipboardVerticalListView: View {
                         itemID: request.id,
                         animated: request.animated
                     )
+                }
+                .onChange(of: viewModel.scopeCommitGeneration) { _, _ in
+                    guard let firstID = viewModel.displayedItemIDs.first else { return }
+                    scrollToItem(with: proxy, itemID: firstID, animated: false)
                 }
                 .frame(maxHeight: .infinity)
             }
@@ -223,12 +228,13 @@ struct ClipboardVerticalListView: View {
     }
 
     private func scrollToItem(with proxy: ScrollViewProxy, itemID: UUID, animated: Bool) {
+        let targetAnchor: UnitPoint = itemID == viewModel.displayedItemIDs.first ? .top : .center
         if animated {
-            withAnimation(.easeInOut(duration: 0.12)) {
-                proxy.scrollTo(itemID, anchor: .center)
+            withAnimation(.easeInOut(duration: 0.16)) {
+                proxy.scrollTo(itemID, anchor: targetAnchor)
             }
         } else {
-            proxy.scrollTo(itemID, anchor: .center)
+            proxy.scrollTo(itemID, anchor: targetAnchor)
         }
     }
 }

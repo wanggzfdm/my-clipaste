@@ -172,7 +172,11 @@ final class MigrationManager {
         into context: ModelContext
     ) throws -> MigrationReport {
         let existingRecords = try context.fetch(FetchDescriptor<ClipboardRecord>())
-        let existingGroups = try context.fetch(FetchDescriptor<ClipboardGroupModel>())
+        let existingGroups = try context.fetch(
+            FetchDescriptor<ClipboardGroupModel>(
+                predicate: #Predicate<ClipboardGroupModel> { $0.deletedAt == nil }
+            )
+        )
         var existingHashes = Set(existingRecords.map(\.contentHash))
         var recordsByHash = Dictionary(existingRecords.map { ($0.contentHash, $0) }, uniquingKeysWith: { first, _ in first })
         var groupsByNormalizedName = Dictionary(
@@ -234,6 +238,9 @@ final class MigrationManager {
 
         if didMutateContext {
             try context.save()
+            Task {
+                await ClipboardSearchIndexer.shared.requestRebuild()
+            }
             NotificationCenter.default.post(
                 name: .didFinishDataMigration,
                 object: source

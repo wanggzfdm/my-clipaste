@@ -19,12 +19,17 @@ struct ClipboardPasteVerticalItemView: View {
     let allowsAutoPreview: Bool
     let onHoverChange: ((Bool) -> Void)?
 
+    @Environment(ScreenPinViewModel.self) private var screenPinViewModel
     @AppStorage("clipboardLayout") private var clipboardLayout: AppLayoutMode = .horizontal
     @AppStorage("appAccentColor") private var appAccentColor: AppAccentColor = .defaultValue
 
     @State private var isHovering = false
     @State private var isMenuTracking = false
     @State private var richPreviewText: AttributedString?
+
+    private var isScreenPinDragActive: Bool {
+        screenPinViewModel.isEnabled && item.isScreenPinEligible
+    }
 
     private var isCompact: Bool {
         clipboardLayout == .compact
@@ -120,7 +125,6 @@ struct ClipboardPasteVerticalItemView: View {
     private var timestampHelpText: String {
         item.timestamp.formatted(
             .dateTime
-                .locale(Locale(identifier: "zh-Hans"))
                 .year()
                 .month(.wide)
                 .day()
@@ -162,7 +166,30 @@ struct ClipboardPasteVerticalItemView: View {
             } preview: {
                 ClipboardDragPreview(item: item)
             }
+            .overlay(alignment: .leading) {
+                ScreenPinIconDragTarget(isActive: isScreenPinDragActive) { screenPoint in
+                    screenPinViewModel.createPin(for: item, at: screenPoint)
+                }
+                .frame(
+                    width: isCompact ? Layout.compactAppIconSize : Layout.appIconSize,
+                    height: isCompact ? Layout.compactAppIconSize : Layout.appIconSize
+                )
+                .padding(.leading, isCompact ? 6 : Layout.rowHorizontalPadding)
+            }
             .clipboardItemActions(for: item, viewModel: viewModel)
+            .popover(
+                isPresented: Binding(
+                    get: { viewModel.quickLookItem?.id == item.id },
+                    set: { isShowing in
+                        if !isShowing, viewModel.quickLookItem?.id == item.id {
+                            viewModel.dismissQuickLook()
+                        }
+                    }
+                ),
+                arrowEdge: .trailing
+            ) {
+                ClipboardQuickLookView(item: item, viewModel: viewModel)
+            }
     }
 
     @ViewBuilder
@@ -243,7 +270,7 @@ struct ClipboardPasteVerticalItemView: View {
                         .frame(maxWidth: .infinity, alignment: .center)
                     } else {
                         // Compact: just show image indicator
-                        Text("图片")
+                        Text("Image")
                             .font(.system(size: 11))
                             .foregroundColor(.secondary)
                     }
@@ -279,8 +306,8 @@ struct ClipboardPasteVerticalItemView: View {
                         // ⚠️ 渲染核心：ListRenderEngine 缓存优先
                         // 缓存命中 → 0 延迟渲染高亮文本
                         // 缓存未命中 → 瞬间使用纯文本垫底 + onAppear 触发后台缓存
-                        if let richPreviewText {
-                            Text(richPreviewText)
+                        if let displayedRichPreviewText {
+                            Text(displayedRichPreviewText)
                                 .lineLimit(isCompact ? 1 : 2)
                                 .multilineTextAlignment(.leading)
                         } else {
@@ -381,6 +408,11 @@ struct ClipboardPasteVerticalItemView: View {
             .help(Text("AI 功能"))
             .transition(.opacity.combined(with: .scale(scale: 0.96)))
         }
+    }
+
+    private var displayedRichPreviewText: AttributedString? {
+        guard viewModel.isSearchFilteringActive == false else { return nil }
+        return richPreviewText ?? ListRenderEngine.shared.cachedText(for: item.id)
     }
 
     private var showsAIShortcut: Bool {

@@ -29,6 +29,18 @@ final class ClipboardModelContainerFactory: @unchecked Sendable {
             configurations: [configuration])
     }
 
+    nonisolated func makeRetiredCloudMigrationContainer() throws -> ModelContainer {
+        let schema = Schema(versionedSchema: ClipboardRecordSchemaV2.self)
+        let cloudStoreURL = Self.cloudStoreURL
+        Self.repairNullDeletedByDevice(in: cloudStoreURL)
+        Self.applySQLitePragmas(in: cloudStoreURL)
+        let configuration = ModelConfiguration(
+            "ClipboardRetiredCloudStore", schema: schema, url: cloudStoreURL, cloudKitDatabase: .none)
+        return try ModelContainer(
+            for: schema, migrationPlan: ClipboardRecordMigrationPlan.self,
+            configurations: [configuration])
+    }
+
     nonisolated func makeInMemoryRuntime() throws -> ClipboardRuntime {
         let schema = Schema(versionedSchema: ClipboardRecordSchemaV2.self)
         let configuration = ModelConfiguration(
@@ -51,12 +63,8 @@ final class ClipboardModelContainerFactory: @unchecked Sendable {
         }
         defer { sqlite3_close(database) }
 
-        // 限制 SQLite page cache 大小，防止 881MB 数据库全量缓存到内存
-        // cache_size = -2000 表示 2MB 缓存（每页 4KB × 500 页）
-        _ = sqlite3_exec(database, "PRAGMA cache_size = -2000;", nil, nil, nil)
-        // mmap_size 限制内存映射大小为 32MB
-        _ = sqlite3_exec(database, "PRAGMA mmap_size = 33554432;", nil, nil, nil)
-        // 启用 WAL 模式（如果尚未启用）
+        // 仅设置会持久化到数据库文件头的 journal_mode。
+        // cache_size / mmap_size 属于连接级 PRAGMA，在临时连接关闭后立即失效，不在此处设置。
         _ = sqlite3_exec(database, "PRAGMA journal_mode = WAL;", nil, nil, nil)
     }
 
@@ -113,5 +121,9 @@ final class ClipboardModelContainerFactory: @unchecked Sendable {
             .appendingPathComponent("Stores", isDirectory: true)
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         return directory.appendingPathComponent("clipboard-local.store", isDirectory: false)
+    }
+
+    nonisolated static var cloudStoreURL: URL {
+        localStoreURL.deletingLastPathComponent().appendingPathComponent("clipboard-cloud.store", isDirectory: false)
     }
 }

@@ -42,7 +42,7 @@ final class OCRResultWindowManager: NSObject, NSWindowDelegate {
         window.makeMain()
         NSApp.activate(ignoringOtherApps: true)
 
-        TypeToSearchService.shared.isPaused = true
+        TypeToSearchService.shared.beginPause("ocr-result-window")
     }
 
     func close(windowID: String) {
@@ -52,7 +52,7 @@ final class OCRResultWindowManager: NSObject, NSWindowDelegate {
         openWindows.removeValue(forKey: windowID)
 
         if openWindows.isEmpty {
-            TypeToSearchService.shared.isPaused = false
+            TypeToSearchService.shared.endPause("ocr-result-window")
         }
     }
 
@@ -64,7 +64,7 @@ final class OCRResultWindowManager: NSObject, NSWindowDelegate {
 
         openWindows.removeValue(forKey: windowID)
         if openWindows.isEmpty {
-            TypeToSearchService.shared.isPaused = false
+            TypeToSearchService.shared.endPause("ocr-result-window")
         }
     }
 }

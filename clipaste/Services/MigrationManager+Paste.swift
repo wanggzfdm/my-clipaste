@@ -16,7 +16,7 @@ extension MigrationManager {
         // Phase 2: WAL-safe temporary copy
         let temporaryFileURL = try copyToTemporaryLocation(from: fileURL)
         defer {
-            try? FileManager.default.removeItem(at: temporaryFileURL)
+            removeTemporaryDatabase(at: temporaryFileURL)
         }
 
         let database = try openImmutableDatabase(at: temporaryFileURL)

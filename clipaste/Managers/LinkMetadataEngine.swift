@@ -11,10 +11,20 @@ struct LinkMetadataEngine {
     nonisolated private static let concurrencyLimiter = LinkMetadataConcurrencyLimiter(
         limit: maxConcurrentFetchCount
     )
+    nonisolated private static let ephemeralSession: URLSession = {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.httpCookieAcceptPolicy = .never
+        configuration.httpShouldSetCookies = false
+        configuration.httpCookieStorage = nil
+        configuration.urlCache = nil
+        configuration.requestCachePolicy = .reloadIgnoringLocalAndRemoteCacheData
+        configuration.connectionProxyDictionary = [:]
+        return URLSession(configuration: configuration)
+    }()
 
     nonisolated static func fetchMetadata(
         for urlString: String,
-        session: URLSession = .shared,
+        session: URLSession = LinkMetadataEngine.ephemeralSession,
         resolver: any LinkMetadataHostResolving = SystemLinkMetadataHostResolver()
     ) async -> (title: String?, iconData: Data?) {
         guard await concurrencyLimiter.acquire() else {
@@ -216,7 +226,8 @@ struct LinkMetadataEngine {
         guard let components = URLComponents(string: string),
               let scheme = components.scheme?.lowercased(),
               ["http", "https"].contains(scheme),
-              let url = components.url else {
+              let url = components.url,
+              LinkMetadataNetworkPolicy.isSafeForAutomaticMetadataFetch(url) else {
             return nil
         }
 

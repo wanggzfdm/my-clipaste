@@ -10,6 +10,28 @@ actor ClipboardSearchIndexer {
         let contentHash: String
         let typeRawValue: String
         let timestamp: Date
+        let customTitle: String?
+        let linkTitle: String?
+
+        nonisolated init(
+            id: UUID,
+            plainText: String?,
+            appName: String?,
+            contentHash: String,
+            typeRawValue: String,
+            timestamp: Date,
+            customTitle: String? = nil,
+            linkTitle: String? = nil
+        ) {
+            self.id = id
+            self.plainText = plainText
+            self.appName = appName
+            self.contentHash = contentHash
+            self.typeRawValue = typeRawValue
+            self.timestamp = timestamp
+            self.customTitle = customTitle
+            self.linkTitle = linkTitle
+        }
     }
 
     static let shared = ClipboardSearchIndexer()
@@ -20,20 +42,28 @@ actor ClipboardSearchIndexer {
     private var rebuildRequested = false
     private var rebuildTask: Task<Void, Never>?
     private var rebuildProvider: (@Sendable (Int, Int) async -> [Entry])?
-    private var pendingUpserts: [Entry] = []
+    private var pendingUpserts: [UUID: Entry] = [:]
     private var pendingDeletes: Set<UUID> = []
+    private var pendingClear = false
 
     private init() {}
 
     func initialize(at url: URL? = nil) -> Bool {
         if ready {
-            if let url, url != databaseURL { closeDatabase() } else { return true }
+            if let url, url != databaseURL {
+                guard !rebuilding else { return false }
+                closeDatabase()
+            } else {
+                return true
+            }
         }
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first ?? FileManager.default.temporaryDirectory
         let dbURL = url ?? base.appendingPathComponent("Clipaste/search-fts.sqlite")
         do { try FileManager.default.createDirectory(at: dbURL.deletingLastPathComponent(), withIntermediateDirectories: true) }
         catch { return false }
         guard sqlite3_open_v2(dbURL.path, &database, SQLITE_OPEN_CREATE | SQLITE_OPEN_READWRITE | SQLITE_OPEN_FULLMUTEX, nil) == SQLITE_OK,
+              execute("PRAGMA journal_mode = WAL;"),
+              execute("PRAGMA busy_timeout = 5000;"),
               execute("CREATE VIRTUAL TABLE IF NOT EXISTS clipboard_fts USING fts5(id UNINDEXED, plainText, appName, contentHash UNINDEXED, typeRawValue UNINDEXED, timestamp UNINDEXED, tokenize='unicode61');") else {
             closeDatabase()
             return false
@@ -48,7 +78,7 @@ actor ClipboardSearchIndexer {
         guard ready else { return false }
         if rebuilding {
             pendingDeletes.remove(entry.id)
-            pendingUpserts.append(entry)
+            pendingUpserts[entry.id] = entry
             return true
         }
         guard execute("DELETE FROM clipboard_fts WHERE id = '\(entry.id.uuidString)';") else { return false }
@@ -61,14 +91,51 @@ actor ClipboardSearchIndexer {
 
     func delete(ids: [UUID]) -> Bool {
         guard ready else { return false }
+        guard !ids.isEmpty else { return true }
         if rebuilding {
-            for id in ids { pendingDeletes.insert(id); pendingUpserts.removeAll { $0.id == id } }
+            for id in ids {
+                pendingDeletes.insert(id)
+                pendingUpserts.removeValue(forKey: id)
+            }
             return true
         }
-        return ids.allSatisfy { execute("DELETE FROM clipboard_fts WHERE id = '\($0.uuidString)';") }
+
+        let batchSize = 200
+        guard execute("BEGIN IMMEDIATE;") else { return false }
+        var offset = 0
+        while offset < ids.count {
+            let end = min(offset + batchSize, ids.count)
+            let slice = ids[offset..<end]
+            let placeholders = Array(repeating: "?", count: slice.count).joined(separator: ",")
+            let deleted = withStatement("DELETE FROM clipboard_fts WHERE id IN (\(placeholders));") { statement in
+                for (idx, id) in slice.enumerated() {
+                    bind(id.uuidString, to: statement, at: Int32(idx + 1))
+                }
+                return sqlite3_step(statement) == SQLITE_DONE
+            }
+            if !deleted {
+                _ = execute("ROLLBACK;")
+                return false
+            }
+            offset = end
+        }
+        guard execute("COMMIT;") else {
+            _ = execute("ROLLBACK;")
+            return false
+        }
+        return true
     }
 
-    func clear() -> Bool { ready && !rebuilding && execute("DELETE FROM clipboard_fts;") }
+    func clear() -> Bool {
+        guard ready else { return false }
+        if rebuilding {
+            pendingClear = true
+            pendingDeletes.removeAll()
+            pendingUpserts.removeAll()
+            return true
+        }
+        return execute("DELETE FROM clipboard_fts;")
+    }
 
     func requestRebuild() {
         scheduleRebuild()
@@ -138,25 +205,34 @@ actor ClipboardSearchIndexer {
             return false
         }
 
-        // 应用 pending upserts/deletes
+        if pendingClear {
+            guard execute("DELETE FROM clipboard_fts;") else {
+                _ = execute("ROLLBACK;")
+                return false
+            }
+        }
+
+        // 应用 pending deletes / upserts（先删再插避免 FTS5 重复行）
         for id in pendingDeletes where !execute("DELETE FROM clipboard_fts WHERE id = '\(id.uuidString)';") {
             _ = execute("ROLLBACK;")
             return false
         }
-        for entry in pendingUpserts where !insert(entry) {
-            _ = execute("ROLLBACK;")
-            return false
+        for entry in pendingUpserts.values {
+            guard execute("DELETE FROM clipboard_fts WHERE id = '\(entry.id.uuidString)';"), insert(entry) else {
+                _ = execute("ROLLBACK;")
+                return false
+            }
         }
 
         if execute("COMMIT;") {
+            pendingClear = false
             pendingDeletes.removeAll()
             pendingUpserts.removeAll()
             rebuildRequested = false
             return true
         }
         _ = execute("ROLLBACK;")
-        pendingDeletes.removeAll()
-        pendingUpserts.removeAll()
+        rebuildRequested = true
         return false
     }
 
@@ -179,9 +255,13 @@ actor ClipboardSearchIndexer {
     }
 
     private func insert(_ entry: Entry) -> Bool {
-        withStatement("INSERT INTO clipboard_fts(id, plainText, appName, contentHash, typeRawValue, timestamp) VALUES(?, ?, ?, ?, ?, ?);") { statement in
+        let combinedText = [entry.plainText, entry.customTitle, entry.linkTitle]
+            .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+            .joined(separator: "\n")
+        return withStatement("INSERT INTO clipboard_fts(id, plainText, appName, contentHash, typeRawValue, timestamp) VALUES(?, ?, ?, ?, ?, ?);") { statement in
             bind(entry.id.uuidString, to: statement, at: 1)
-            bind(Self.searchableText(entry.plainText ?? ""), to: statement, at: 2)
+            bind(Self.searchableText(combinedText), to: statement, at: 2)
             bind(entry.appName ?? "", to: statement, at: 3)
             bind(entry.contentHash, to: statement, at: 4)
             bind(entry.typeRawValue, to: statement, at: 5)
@@ -191,7 +271,7 @@ actor ClipboardSearchIndexer {
     }
 
     private static func ftsTerms(_ text: String) -> String {
-        let normalized = searchableText(text).unicodeScalars.map { scalar in
+        let normalized = text.unicodeScalars.map { scalar in
             (0x4E00...0x9FFF).contains(Int(scalar.value)) ? " \(scalar) " : String(scalar)
         }.joined()
         let reservedOperators: Set<String> = ["AND", "OR", "NOT", "NEAR"]

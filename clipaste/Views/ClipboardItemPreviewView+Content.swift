@@ -27,16 +27,17 @@ extension ClipboardItemPreviewView {
 
     @ViewBuilder
     var textContentView: some View {
+        let resolvedText = loadedFullText ?? item.rawText ?? item.textPreview
         VStack(alignment: .leading, spacing: 12) {
-            if let rawText = item.rawText, !rawText.isEmpty {
+            if !resolvedText.isEmpty {
                 wrappedContentText(
-                    rawText,
+                    resolvedText,
                     font: .system(size: isCompact ? 13 : 15, design: .default),
                     lineSpacing: isCompact ? 4 : 6
                 )
 
                 // Metadata
-                metadataView(textLength: rawText.utf8.count)
+                metadataView(textLength: resolvedText.utf8.count)
             } else {
                 emptyContentPlaceholder
             }
@@ -216,15 +217,16 @@ extension ClipboardItemPreviewView {
 
     @ViewBuilder
     var codeContentView: some View {
-        if let rawText = item.rawText, !rawText.isEmpty {
+        let resolvedText = loadedFullText ?? item.rawText ?? item.textPreview
+        if !resolvedText.isEmpty {
             VStack(alignment: .leading, spacing: 12) {
                 wrappedContentText(
-                    rawText,
+                    resolvedText,
                     font: .system(size: isCompact ? 12 : 13, design: .monospaced),
                     lineSpacing: isCompact ? 3 : 4
                 )
 
-                metadataView(textLength: rawText.utf8.count)
+                metadataView(textLength: resolvedText.utf8.count)
             }
         } else {
             emptyContentPlaceholder

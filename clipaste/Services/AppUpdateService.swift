@@ -192,7 +192,7 @@ extension SparkleAppUpdateService: SPUUpdaterDelegate {
 
     func updater(_ updater: SPUUpdater, didAbortWithError error: Error) {
         guard let message = updateFailureMessage(for: error as NSError) else {
-            syncState()
+            resetTransientPhaseIfNeeded()
             return
         }
 
@@ -214,7 +214,15 @@ extension SparkleAppUpdateService: SPUUpdaterDelegate {
             return
         }
 
-        syncState()
+        resetTransientPhaseIfNeeded()
+    }
+
+    private func resetTransientPhaseIfNeeded() {
+        mutateState {
+            if $0.phase == .checking || $0.phase == .installing {
+                $0.phase = $0.availableUpdate != nil ? .updateAvailable : .idle
+            }
+        }
     }
 }
 

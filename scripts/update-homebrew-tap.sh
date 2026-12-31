@@ -35,8 +35,14 @@ if [[ -z "$HOMEBREW_TAP_REPOSITORY" ]]; then
   exit 1
 fi
 
+if ! [[ "$RELEASE_TAG" =~ ^v?[0-9]+\.[0-9]+(\.[0-9]+)?(-[A-Za-z0-9.]+)?$ ]]; then
+  echo "Invalid RELEASE_TAG format: $RELEASE_TAG" >&2
+  exit 1
+fi
+
 VERSION="${RELEASE_TAG#v}"
 ARTIFACT_BASENAME="${APP_NAME}-${RELEASE_TAG}"
+DMG_URL_TAG="$RELEASE_TAG"
 DMG_PATH="${DIST_DIR}/${ARTIFACT_BASENAME}.dmg"
 SHA256_PATH="${DIST_DIR}/${ARTIFACT_BASENAME}.dmg.sha256"
 CASK_WORK_DIR="${RUNNER_TEMP_DIR}/homebrew-tap"
@@ -54,19 +60,15 @@ normalize_macos_dependency() {
   local raw="${1#"${1%%[![:space:]]*}"}"
   raw="${raw%"${raw##*[![:space:]]}"}"
 
-  case "$raw" in
-    :*)
-      printf '%s\n' "$raw"
-      ;;
-    ">= :"*)
-      printf '%s\n' "${raw#>= }"
-      ;;
-    *)
-      echo "Unsupported MINIMUM_MACOS format: $1" >&2
-      echo "Expected ':sonoma' or '>= :sonoma'." >&2
-      exit 1
-      ;;
-  esac
+  if [[ "$raw" =~ ^(:[a-z][a-z0-9_]*)$ ]]; then
+    printf '%s\n' "${BASH_REMATCH[1]}"
+  elif [[ "$raw" =~ ^">="[[:space:]]+(:[a-z][a-z0-9_]*)$ ]]; then
+    printf '%s\n' "${BASH_REMATCH[1]}"
+  else
+    echo "Unsupported MINIMUM_MACOS format: $1" >&2
+    echo "Expected ':sonoma' or '>= :sonoma'." >&2
+    exit 1
+  fi
 }
 
 ensure_release_artifacts() {
@@ -103,12 +105,19 @@ write_cask_file() {
 
   mkdir -p "$(dirname "$CASK_ABSOLUTE_PATH")"
 
+  local url_path="https://github.com/${GITHUB_REPOSITORY}/releases/download/${DMG_URL_TAG}/${APP_NAME}-${DMG_URL_TAG}.dmg"
+  if [[ "$DMG_URL_TAG" == v"$version" ]]; then
+    url_path="https://github.com/${GITHUB_REPOSITORY}/releases/download/v#{version}/${APP_NAME}-v#{version}.dmg"
+  elif [[ "$DMG_URL_TAG" == "$version" ]]; then
+    url_path="https://github.com/${GITHUB_REPOSITORY}/releases/download/#{version}/${APP_NAME}-#{version}.dmg"
+  fi
+
   cat > "$CASK_ABSOLUTE_PATH" <<EOF
 cask "${CASK_TOKEN}" do
   version "${version}"
   sha256 "${sha256}"
 
-  url "https://github.com/${GITHUB_REPOSITORY}/releases/download/v#{version}/${APP_NAME}-v#{version}.dmg"
+  url "${url_path}"
   name "${APP_NAME}"
   desc "Native clipboard manager"
   homepage "https://github.com/${GITHUB_REPOSITORY}"

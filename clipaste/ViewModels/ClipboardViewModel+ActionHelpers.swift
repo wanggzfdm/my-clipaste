@@ -32,9 +32,12 @@ extension ClipboardViewModel {
         case .pasteToActiveApp:
             PasteEngine.shared.writePlainTextToPasteboard(text: result)
             ClipboardPanelManager.shared.forceHidePanel()
-            Task { @MainActor in
-                try? await Task.sleep(for: PasteEngine.postHidePasteDelay)
-                PasteEngine.shared.simulateCommandV()
+            let autoPaste = UserDefaults.standard.object(forKey: "autoPasteToActiveApp") as? Bool ?? true
+            if autoPaste, PasteEngine.shared.checkAccessibilityPermissions() {
+                Task { @MainActor in
+                    try? await Task.sleep(for: PasteEngine.postHidePasteDelay)
+                    PasteEngine.shared.simulateCommandV()
+                }
             }
         }
     }
@@ -120,8 +123,16 @@ extension ClipboardViewModel {
     func setFavoriteState(for item: ClipboardItem, isFavorite: Bool) {
         guard item.isPinned != isFavorite else { return }
 
-        updateItem(id: item.id) { updatedItem in
-            updatedItem.isPinned = isFavorite
+        if selectedBuiltInGroup == .favorites && !isFavorite {
+            withAnimation(.easeInOut(duration: 0.22)) {
+                _ = updateItem(id: item.id) { updatedItem in
+                    updatedItem.isPinned = isFavorite
+                }
+            }
+        } else {
+            updateItem(id: item.id) { updatedItem in
+                updatedItem.isPinned = isFavorite
+            }
         }
 
         StorageManager.shared.togglePin(hash: item.contentHash, isPinned: isFavorite)

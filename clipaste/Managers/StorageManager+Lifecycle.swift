@@ -107,7 +107,10 @@ extension StorageManager {
 
         let previousAttempts = linkMetadataFailures[hash]?.attemptCount ?? 0
         let attemptCount = previousAttempts + 1
-        let delaySeconds = min(60, 5 * (1 << min(previousAttempts, 3)))
+        let reachedLimit = attemptCount >= LinkMetadataFailureState.maximumAttemptCount
+        let delaySeconds = reachedLimit
+            ? 1_800
+            : min(60, 5 * (1 << min(previousAttempts, 3)))
         linkMetadataFailures[hash] = LinkMetadataFailureState(
             attemptCount: attemptCount,
             nextAllowedDate: Date().addingTimeInterval(TimeInterval(delaySeconds))
@@ -120,7 +123,7 @@ extension StorageManager {
             linkMetadataFailures.removeValue(forKey: oldest)
         }
 
-        guard attemptCount < LinkMetadataFailureState.maximumAttemptCount else { return nil }
+        guard !reachedLimit else { return nil }
         return .seconds(delaySeconds)
     }
 
@@ -130,18 +133,18 @@ extension StorageManager {
         delay: Duration
     ) {
         let retryID = UUID()
-        let task = Task.detached(priority: .background) { [weak self] in
-            try? await Task.sleep(for: delay)
-            guard Task.isCancelled == false else { return }
-            self?.finishScheduledRetry(id: retryID)
-            self?.processLinkMetadata(hash: hash, urlString: urlString)
-        }
-
         taskLock.lock()
         guard isShuttingDown == false else {
             taskLock.unlock()
-            task.cancel()
             return
+        }
+        let task = Task.detached(priority: .background) { [weak self] in
+            defer {
+                self?.finishScheduledRetry(id: retryID)
+            }
+            try? await Task.sleep(for: delay)
+            guard Task.isCancelled == false else { return }
+            self?.processLinkMetadata(hash: hash, urlString: urlString)
         }
         scheduledRetryTasks[retryID] = task
         taskLock.unlock()

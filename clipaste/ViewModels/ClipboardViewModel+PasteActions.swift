@@ -26,11 +26,7 @@ extension ClipboardViewModel {
             ClipboardPanelManager.shared.forceHidePanel()
 
             let autoPaste = forceAutoPaste || (UserDefaults.standard.object(forKey: "autoPasteToActiveApp") as? Bool ?? true)
-            if autoPaste {
-                guard PasteEngine.shared.checkAccessibilityPermissions() else {
-                    return
-                }
-
+            if autoPaste, PasteEngine.shared.checkAccessibilityPermissions() {
                 Task { @MainActor in
                     try? await Task.sleep(for: PasteEngine.postHidePasteDelay)
                     PasteEngine.shared.simulateCommandV()
@@ -46,9 +42,13 @@ extension ClipboardViewModel {
             guard let text = await plainText(for: item) else { return }
             PasteEngine.shared.writePlainTextToPasteboard(text: text)
             ClipboardPanelManager.shared.forceHidePanel()
-            Task { @MainActor in
-                try? await Task.sleep(for: PasteEngine.postHidePasteDelay)
-                PasteEngine.shared.simulateCommandV()
+
+            let autoPaste = UserDefaults.standard.object(forKey: "autoPasteToActiveApp") as? Bool ?? true
+            if autoPaste, PasteEngine.shared.checkAccessibilityPermissions() {
+                Task { @MainActor in
+                    try? await Task.sleep(for: PasteEngine.postHidePasteDelay)
+                    PasteEngine.shared.simulateCommandV()
+                }
             }
             moveItemToTopIfPreferred(item)
         }

@@ -34,6 +34,7 @@ struct AppIconView: View {
 @MainActor
 private enum AppIconResolver {
     static let cache = NSCache<NSString, NSImage>()
+    private static var missingBundleIDs: Set<String> = []
 
     private static var cacheConfigured = false
 
@@ -58,9 +59,13 @@ private enum AppIconResolver {
         if let cached = cache.object(forKey: bundleIdentifier as NSString) {
             return cached
         }
+        if missingBundleIDs.contains(bundleIdentifier) {
+            return nil
+        }
 
         guard let applicationURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleIdentifier),
               applicationDeclaresIcon(at: applicationURL) else {
+            missingBundleIDs.insert(bundleIdentifier)
             return nil
         }
 

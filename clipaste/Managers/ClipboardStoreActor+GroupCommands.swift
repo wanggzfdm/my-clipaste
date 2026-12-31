@@ -168,7 +168,7 @@ extension ClipboardStoreActor {
 
         do {
             let groups = try modelContext.fetch(descriptor)
-            let groupsById = Dictionary(uniqueKeysWithValues: groups.map { ($0.id, $0) })
+            let groupsById = Dictionary(groups.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
 
             for (index, id) in groupIDs.enumerated() {
                 groupsById[id]?.sortOrder = index
@@ -250,9 +250,28 @@ extension ClipboardStoreActor {
                     record.rtfData = newRTFData
                     record.richTextArchiveData = newRichTextArchiveData
                         ?? newRTFData.flatMap { ClipboardRichTextArchive.fromRTFData($0)?.encodedData() }
+                } else {
+                    record.rtfData = nil
+                    record.richTextArchiveData = nil
                 }
                 try markSyncAnchorUpdated()
                 try modelContext.save()
+                let entry = ClipboardSearchIndexer.Entry(
+                    id: record.id,
+                    plainText: record.plainText,
+                    appName: record.appLocalizedName,
+                    contentHash: record.contentHash,
+                    typeRawValue: record.typeRawValue,
+                    timestamp: record.timestamp,
+                    customTitle: record.customTitle,
+                    linkTitle: record.linkTitle
+                )
+                Task {
+                    let indexed = await ClipboardSearchIndexer.shared.upsert(entry)
+                    if !indexed {
+                        await ClipboardSearchIndexer.shared.requestRebuild()
+                    }
+                }
                 NotificationCenter.default.post(
                     name: .clipboardRecordDidChange,
                     object: nil,

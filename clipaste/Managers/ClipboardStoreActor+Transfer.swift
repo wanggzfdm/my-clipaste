@@ -111,16 +111,26 @@ extension ClipboardStoreActor {
             let existingRecord = recordsByHash[incomingHash] ?? fetchStoredRecord(hash: incomingHash)
             if let existingRecord {
                 recordsByHash[incomingHash] = existingRecord
+                let incomingIsNewer = incomingRecord.timestamp > existingRecord.timestamp
                 existingRecord.timestamp = max(existingRecord.timestamp, incomingRecord.timestamp)
-                existingRecord.typeRawValue = incomingRecord.typeRawValue
+                if incomingIsNewer {
+                    existingRecord.typeRawValue = incomingRecord.typeRawValue
+                    existingRecord.sourcePlatformRawValue = incomingRecord.sourcePlatformRawValue
+                    existingRecord.captureMethodRawValue = incomingRecord.captureMethodRawValue
+                }
                 existingRecord.appBundleID = incomingRecord.appBundleID ?? existingRecord.appBundleID
                 existingRecord.appLocalizedName = incomingRecord.appLocalizedName ?? existingRecord.appLocalizedName
                 existingRecord.appIconDominantColorHex = incomingRecord.appIconDominantColorHex ?? existingRecord.appIconDominantColorHex
                 existingRecord.appIconData = incomingRecord.appIconData ?? existingRecord.appIconData
                 if let incomingStoredText = Self.normalizedStoredText(from: incomingRecord) {
-                    existingRecord.plainText = incomingStoredText.inlineText
-                    existingRecord.fullTextData = incomingStoredText.fullTextData
-                    existingRecord.isPlainTextTruncated = incomingStoredText.isTruncated
+                    let shouldFillMissingText = existingRecord.plainText == nil
+                    let shouldUpgradeFullText = existingRecord.fullTextData == nil && incomingStoredText.fullTextData != nil
+                    let shouldReplaceWithNewer = incomingIsNewer && !(existingRecord.fullTextData != nil && incomingStoredText.fullTextData == nil)
+                    if shouldFillMissingText || shouldUpgradeFullText || shouldReplaceWithNewer {
+                        existingRecord.plainText = incomingStoredText.inlineText
+                        existingRecord.fullTextData = incomingStoredText.fullTextData
+                        existingRecord.isPlainTextTruncated = incomingStoredText.isTruncated
+                    }
                 }
                 existingRecord.previewImageData = incomingRecord.previewImageData ?? existingRecord.previewImageData
                 existingRecord.imageData = incomingRecord.imageData ?? existingRecord.imageData
@@ -134,9 +144,7 @@ extension ClipboardStoreActor {
                 existingRecord.rtfData = incomingRecord.rtfData ?? existingRecord.rtfData
                 existingRecord.richTextArchiveData = incomingRecord.richTextArchiveData ?? existingRecord.richTextArchiveData
                 existingRecord.isPinned = existingRecord.isPinned || incomingRecord.isPinned
-                existingRecord.sourcePlatformRawValue = incomingRecord.sourcePlatformRawValue
                 existingRecord.sourceDeviceName = incomingRecord.sourceDeviceName ?? existingRecord.sourceDeviceName
-                existingRecord.captureMethodRawValue = incomingRecord.captureMethodRawValue
                 existingRecord.captureSessionID = incomingRecord.captureSessionID ?? existingRecord.captureSessionID
 
                 var mergedGroupIDs = normalizedGroupIDs(
@@ -206,6 +214,12 @@ extension ClipboardStoreActor {
         }
 
         try modelContext.save()
+
+        if !payload.records.isEmpty {
+            Task {
+                await ClipboardSearchIndexer.shared.requestRebuild()
+            }
+        }
     }
 
     private nonisolated static func makeRecordExport(from record: ClipboardRecord) -> ClipboardRecordExport {

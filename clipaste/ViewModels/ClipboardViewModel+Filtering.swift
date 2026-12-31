@@ -76,7 +76,9 @@ extension ClipboardViewModel {
         items: [ClipboardItem],
         groupId: String?,
         typeFilter: ClipboardContentType?,
-        builtInGroup: ClipboardBuiltInGroup?
+        builtInGroup: ClipboardBuiltInGroup?,
+        disablesPrimaryCommitAnimation: Bool = false,
+        onPrimaryCommit: (@MainActor () -> Void)? = nil
     ) {
         let cleanQuery = query.trimmingCharacters(in: .whitespacesAndNewlines)
 
@@ -85,7 +87,11 @@ extension ClipboardViewModel {
         let thisGeneration = filterGeneration
 
         if cleanQuery.isEmpty && groupId == nil && typeFilter == nil && builtInGroup == nil {
-            applyDisplayedItemIDsIfChanged(items.map(\.id))
+            commitPrimaryDisplayedItemIDs(
+                items.map(\.id),
+                disablesAnimation: disablesPrimaryCommitAnimation,
+                onCommit: onPrimaryCommit
+            )
             return
         }
 
@@ -115,7 +121,11 @@ extension ClipboardViewModel {
                   Task.isCancelled == false,
                   let self,
                   self.filterGeneration == thisGeneration else { return }
-            self.applyDisplayedItemIDsIfChanged(filteredIDs)
+            self.commitPrimaryDisplayedItemIDs(
+                filteredIDs,
+                disablesAnimation: disablesPrimaryCommitAnimation,
+                onCommit: onPrimaryCommit
+            )
 
             guard needsDatabaseSupplement else { return }
 
@@ -175,7 +185,9 @@ extension ClipboardViewModel {
         guard newItems.isEmpty == false else { return }
         guard Task.isCancelled == false, filterGeneration == generation else { return }
 
+        isDisplayedScopeCommitSuppressed = true
         mergeItems(newItems, prepend: false)
+        isDisplayedScopeCommitSuppressed = false
         applyDisplayedItemIDsIfChanged(visibleIDs + newItems.map(\.id))
     }
 
@@ -220,15 +232,39 @@ extension ClipboardViewModel {
         guard newItems.isEmpty == false else { return }
         guard Task.isCancelled == false, filterGeneration == generation else { return }
 
+        isDisplayedScopeCommitSuppressed = true
         mergeItems(newItems, prepend: false)
+        isDisplayedScopeCommitSuppressed = false
         applyDisplayedItemIDsIfChanged(visibleIDs + newItems.map(\.id))
     }
 
+    private func commitPrimaryDisplayedItemIDs(
+        _ newIDs: [UUID],
+        disablesAnimation: Bool,
+        onCommit: (@MainActor () -> Void)?
+    ) {
+        if disablesAnimation {
+            var transaction = Transaction()
+            transaction.disablesAnimations = true
+            transaction.animation = nil
+            withTransaction(transaction) {
+                applyDisplayedItemIDsIfChanged(newIDs)
+            }
+        } else {
+            applyDisplayedItemIDsIfChanged(newIDs)
+        }
+        onCommit?()
+    }
+
     func applyDisplayedItemIDsIfChanged(_ newIDs: [UUID]) {
-        guard displayedItemIDs != newIDs else { return }
+        let refreshedCache = newIDs.compactMap(item(for:))
+        guard displayedItemIDs != newIDs else {
+            displayedItemsCache = refreshedCache
+            return
+        }
 
         displayedItemIDs = newIDs
-        displayedItemsCache = newIDs.compactMap(item(for:))
+        displayedItemsCache = refreshedCache
         listContentEpoch &+= 1
         reconcileSelectionAfterDisplayedItemsChange()
     }

@@ -20,14 +20,15 @@ extension ClipboardViewModel {
             return false
         }
 
-        mutate(&items[index])
+        withDisplayedScopeCommitSuppressed {
+            mutate(&items[index])
+        }
         refreshDisplayedItemsFromCurrentScope()
         return true
     }
 
     func replaceItems(_ newItems: [ClipboardItem]) {
         items = newItems
-        rebuildItemIndexes()
         enqueueMissingLinkMetadata(for: newItems)
     }
 
@@ -37,16 +38,16 @@ extension ClipboardViewModel {
         let combined = prepend ? (incomingItems + items) : (items + incomingItems)
         let deduplicated = deduplicatedItemsPreservingOrder(combined)
         items = deduplicated
-        rebuildItemIndexes()
         enqueueMissingLinkMetadata(for: incomingItems)
     }
 
     func removeItems(withIDs ids: Set<UUID>) {
         guard !ids.isEmpty else { return }
 
-        items.removeAll { ids.contains($0.id) }
+        withDisplayedScopeCommitSuppressed {
+            items.removeAll { ids.contains($0.id) }
+        }
         refreshDisplayedItemsFromCurrentScope()
-        rebuildItemIndexes()
     }
 
     func removeItem(withHash contentHash: String) {
@@ -54,9 +55,10 @@ extension ClipboardViewModel {
             return
         }
 
-        items.remove(at: index)
+        withDisplayedScopeCommitSuppressed {
+            items.remove(at: index)
+        }
         refreshDisplayedItemsFromCurrentScope()
-        rebuildItemIndexes()
     }
 
     func moveItem(withID id: UUID, to destinationIndex: Int) {
@@ -67,26 +69,35 @@ extension ClipboardViewModel {
         let boundedDestination = min(max(destinationIndex, 0), items.count - 1)
         guard sourceIndex != boundedDestination else { return }
 
-        let movedItem = items.remove(at: sourceIndex)
-        items.insert(movedItem, at: boundedDestination)
+        withDisplayedScopeCommitSuppressed {
+            let movedItem = items.remove(at: sourceIndex)
+            items.insert(movedItem, at: boundedDestination)
+        }
         refreshDisplayedItemsFromCurrentScope()
-        rebuildItemIndexes()
     }
 
     func upsertItem(_ item: ClipboardItem, shouldResort: Bool) {
-        if let index = itemIndexByHash[item.contentHash], items.indices.contains(index) {
-            items[index] = item
-        } else {
-            items.insert(item, at: 0)
-        }
+        withDisplayedScopeCommitSuppressed {
+            if let index = itemIndexByHash[item.contentHash], items.indices.contains(index) {
+                items[index] = item
+            } else {
+                items.insert(item, at: 0)
+            }
 
-        if shouldResort {
-            sortItemsByPresentationOrder()
+            if shouldResort {
+                sortItemsByPresentationOrder()
+            }
         }
 
         refreshDisplayedItemsFromCurrentScope()
-        rebuildItemIndexes()
         enqueueMissingLinkMetadata(for: [item])
+    }
+
+    private func withDisplayedScopeCommitSuppressed(_ body: () -> Void) {
+        let previous = isDisplayedScopeCommitSuppressed
+        isDisplayedScopeCommitSuppressed = true
+        defer { isDisplayedScopeCommitSuppressed = previous }
+        body()
     }
 }
 
@@ -102,14 +113,16 @@ extension ClipboardViewModel {
             return item.id
         }
 
-        guard displayedItemIDs != newIDs else { return }
+        let refreshedCache = newIDs.compactMap(item(for:))
+        guard displayedItemIDs != newIDs else {
+            displayedItemsCache = refreshedCache
+            return
+        }
         displayedItemIDs = newIDs
-        displayedItemsCache = newIDs.compactMap(item(for:))
+        displayedItemsCache = refreshedCache
         listContentEpoch &+= 1
     }
-}
 
-private extension ClipboardViewModel {
     func rebuildItemIndexes() {
         var idIndex: [UUID: Int] = [:]
         var hashIndex: [String: Int] = [:]
@@ -124,7 +137,9 @@ private extension ClipboardViewModel {
         itemIndexByID = idIndex
         itemIndexByHash = hashIndex
     }
+}
 
+private extension ClipboardViewModel {
     func sortItemsByPresentationOrder() {
         items.sort { lhs, rhs in
             lhs.timestamp > rhs.timestamp

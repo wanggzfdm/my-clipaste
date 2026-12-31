@@ -15,13 +15,8 @@ struct LiquidGlassSurface: View {
 
     var body: some View {
         ZStack {
-            if #available(macOS 26.0, *) {
-                Color.clear
-                    .glassEffect(.regular, in: .rect(cornerRadius: cornerRadius))
-            } else {
-                VisualEffectView(material: .underWindowBackground, blendingMode: .behindWindow)
-            }
-
+            // 面板容器已通过 LiquidGlassPanelBackground 提供统一毛玻璃背板；
+            // 卡片本体是 94% 不透明的可读表面，不再逐卡片挂载 backdrop blur。
             cardFill
 
             // 仅保留顶部微弱高光提亮边缘，不再叠加底部黑色渐变：

@@ -71,15 +71,14 @@ extension ClipboardViewModel {
                 return
             }
             let appIconDominantColorHex = await StorageManager.shared.loadAppIconDominantColorHex(id: originalItem.id)
-            let appIconData = await StorageManager.shared.loadAppIconData(id: originalItem.id)
 
-            StorageManager.shared.upsertRecord(
+            await StorageManager.shared.upsertRecordAndWait(
                 hash: newHash,
                 text: nil,
                 appID: originalItem.sourceBundleIdentifier,
                 appName: originalItem.appName,
                 appIconDominantColorHex: appIconDominantColorHex,
-                appIconData: appIconData,
+                appIconData: nil,
                 type: ClipboardContentType.image.rawValue,
                 previewImageData: previewData,
                 imageData: editedData,
@@ -98,7 +97,7 @@ extension ClipboardViewModel {
         }
     }
 
-    func saveEditedItem(_ item: ClipboardItem, newText: String) {
+    func saveEditedItem(_ item: ClipboardItem, newText: String, newRTFData: Data? = nil) {
         if let index = itemIndexByID[item.id], items.indices.contains(index) {
             items[index] = ClipboardItem(
                 id: item.id,
@@ -129,7 +128,7 @@ extension ClipboardViewModel {
                 linkTitle: item.linkTitle,
                 linkIconData: item.linkIconData,
                 isPinned: item.isPinned,
-                hasRTF: item.hasRTF,
+                hasRTF: newRTFData != nil,
                 sourcePlatformRawValue: item.sourcePlatformRawValue,
                 sourceDeviceName: item.sourceDeviceName,
                 captureMethodRawValue: item.captureMethodRawValue,
@@ -138,7 +137,12 @@ extension ClipboardViewModel {
             refreshDisplayedItemsFromCurrentScope()
         }
 
-        StorageManager.shared.updateRecordText(hash: item.contentHash, newText: newText)
+        ListRenderEngine.shared.invalidate(id: item.id)
+        StorageManager.shared.updateRecordText(
+            hash: item.contentHash,
+            newText: newText,
+            newRTFData: newRTFData
+        )
     }
 
     func renameItem(item: ClipboardItem) {

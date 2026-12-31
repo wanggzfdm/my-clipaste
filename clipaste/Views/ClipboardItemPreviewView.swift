@@ -7,6 +7,7 @@ struct ClipboardItemPreviewView: View {
     let item: ClipboardItem
 
     @AppStorage("clipboardLayout") var clipboardLayout: AppLayoutMode = .horizontal
+    @State var loadedFullText: String?
 
     var isCompact: Bool {
         clipboardLayout == .compact
@@ -68,6 +69,19 @@ struct ClipboardItemPreviewView: View {
                 .stroke(Color.primary.opacity(0.08), lineWidth: 1)
         )
         .shadow(color: Color.black.opacity(0.12), radius: 12, y: 4)
+        .task(id: "\(item.id.uuidString)-\(item.textPreview.hashValue)-\(item.rawText?.hashValue ?? 0)") {
+            loadedFullText = nil
+            guard item.contentType == .text || item.contentType == .code else {
+                return
+            }
+            if let rawText = item.rawText, !rawText.isEmpty {
+                loadedFullText = rawText
+                return
+            }
+            let fetched = await StorageManager.shared.loadPlainText(id: item.id)
+            guard !Task.isCancelled else { return }
+            loadedFullText = fetched
+        }
     }
     
     // MARK: - Header View

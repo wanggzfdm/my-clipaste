@@ -48,7 +48,7 @@ extension MigrationManager {
             "folderID", "folder_id",
             "categoryID", "category_id",
         ]
-        let columnLookup = Dictionary(uniqueKeysWithValues: availableColumns.map { ($0.lowercased(), $0) })
+        let columnLookup = Dictionary(availableColumns.map { ($0.lowercased(), $0) }, uniquingKeysWith: { first, _ in first })
 
         for candidate in nameCandidates {
             if let resolvedColumn = columnLookup[candidate.lowercased()] {

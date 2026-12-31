@@ -179,7 +179,11 @@ extension ClipboardHeaderView {
     }
 
     func updatePopoverInputState(isShowing: Bool) {
-        TypeToSearchService.shared.isPaused = isShowingNewGroupPopover || showEditPopover
+        if isShowingNewGroupPopover || showEditPopover {
+            TypeToSearchService.shared.beginPause("header-group-popover")
+        } else {
+            TypeToSearchService.shared.endPause("header-group-popover")
+        }
 
         if isShowing {
             focusedField = nil

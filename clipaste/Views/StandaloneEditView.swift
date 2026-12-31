@@ -17,6 +17,7 @@ struct StandaloneEditView: View {
 
     // ⚠️ 物理隔离：不在 State 中持有 NSAttributedString，仅缓存原始 RTF 数据。
     private let fallbackInitialText: NSAttributedString
+    @State private var loadedPlainText: String?
     @State private var initialRTFData: Data?
     @State private var didResolveInitialContent = false
     @State private var editorContext = EditorContext()
@@ -75,7 +76,7 @@ struct StandaloneEditView: View {
 
             // 富文本编辑器（带原生 Inspector Bar 格式工具栏）
             Group {
-                if item.hasRTF, didResolveInitialContent == false {
+                if didResolveInitialContent == false {
                     ProgressView()
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
@@ -105,6 +106,13 @@ struct StandaloneEditView: View {
             return attrString
         }
 
+        if let loadedPlainText {
+            return NSAttributedString(string: loadedPlainText, attributes: [
+                .font: NSFont.systemFont(ofSize: 14),
+                .foregroundColor: NSColor.textColor
+            ])
+        }
+
         return fallbackInitialText
     }
 
@@ -113,21 +121,14 @@ struct StandaloneEditView: View {
         EditWindowManager.shared.forceClose(windowId: windowId)
     }
 
-    /// ⚠️ 架构升级：RTF 直接写入 StorageManager，不经过 ViewModel
     private func saveData() {
+        guard didResolveInitialContent else { return }
+
         let plainText = editorContext.getPlainText?() ?? ""
         let rtfData = editorContext.getRTFData?()
 
-        // 1. ViewModel 仅处理纯文本的乐观 UI 更新
-        viewModel.saveEditedItem(item, newText: plainText)
-
-        // 2. RTF 数据直接持久化到数据库（绕过 ViewModel）
-        if let rtfData {
-            StorageManager.shared.updateRecordText(hash: item.contentHash, newText: plainText, newRTFData: rtfData)
-        }
-
-        // 3. 通知渲染引擎清除过期缓存
-        ListRenderEngine.shared.invalidate(id: item.id)
+        // 单次保存调用：同时更新 ViewModel 内存态、失效渲染缓存并串行写入数据库，避免双写竞态。
+        viewModel.saveEditedItem(item, newText: plainText, newRTFData: rtfData)
     }
 
     @MainActor
@@ -136,8 +137,30 @@ struct StandaloneEditView: View {
 
         defer { didResolveInitialContent = true }
 
-        guard item.hasRTF else { return }
-        initialRTFData = await StorageManager.shared.loadRTFData(id: item.id)
+        let fullPlainText = await StorageManager.shared.loadPlainText(id: item.id)
+        loadedPlainText = fullPlainText
+
+        guard item.hasRTF,
+              let pasteRecord = await StorageManager.shared.loadPasteRecord(id: item.id),
+              let rtfData = pasteRecord.rtfData else {
+            return
+        }
+
+        // 若 RTF 为语法高亮截断预览（长度短于完整纯文本），则优先加载完整纯文本避免保存时截断丢数据。
+        let decodedCharacterCount: Int? = await Task.detached(priority: .userInitiated) {
+            let decodedRTF = try? NSAttributedString(
+                data: rtfData,
+                options: [.documentType: NSAttributedString.DocumentType.rtf],
+                documentAttributes: nil
+            )
+            return decodedRTF?.string.count
+        }.value
+        let fullCount = fullPlainText?.count ?? 0
+        if let decodedCharacterCount, decodedCharacterCount >= fullCount {
+            initialRTFData = rtfData
+        } else if pasteRecord.richTextArchiveData != nil, fullCount == 0 {
+            initialRTFData = rtfData
+        }
     }
 }
 

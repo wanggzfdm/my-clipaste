@@ -35,4 +35,7 @@ openspec/
 .claude/
 .vscode/
 .adal/
+.local-*
+.app-install-backups/
+.candidate-runtime-home/
 

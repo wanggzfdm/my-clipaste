@@ -15,7 +15,7 @@ final class ListRenderEngine {
     private let cache = LRUAttributedStringCache(countLimit: 200)
 
     /// 正在后台排版中的任务集合，防止同一个 item 被重复解析。
-    private var inflight: [UUID: Task<AttributedString?, Never>] = [:]
+    private var inflight: [UUID: (token: UUID, task: Task<AttributedString?, Never>)] = [:]
 
     // MARK: - 公开接口
 
@@ -35,11 +35,12 @@ final class ListRenderEngine {
         // 无 RTF 数据 → 无需排版
         guard item.hasRTF else { return nil }
 
-        if let existingTask = inflight[id] {
-            return await existingTask.value
+        if let existingEntry = inflight[id] {
+            return await existingEntry.task.value
         }
 
         let itemId = item.id
+        let token = UUID()
 
         let task: Task<AttributedString?, Never> = Task.detached(priority: .userInitiated) {
             guard let pasteRecord = await StorageManager.shared.loadPasteRecord(id: itemId) else {
@@ -58,15 +59,20 @@ final class ListRenderEngine {
             return Self.renderPreviewText(from: data)
         }
 
-        inflight[id] = task
+        inflight[id] = (token, task)
         let result = await task.value
+
+        guard inflight[id]?.token == token else {
+            return nil
+        }
         inflight[id] = nil
 
-        if let result {
+        if let result, task.isCancelled == false {
             cache.set(result, for: id)
+            return result
         }
 
-        return result
+        return nil
     }
     /// Prepares the limited visible rich-text cards while the panel is hidden,
     /// so the next presentation does not swap plain text for rendered text mid-animation.
@@ -81,14 +87,14 @@ final class ListRenderEngine {
     /// 清除指定卡片的缓存（编辑保存后调用）
     func invalidate(id: UUID) {
         cache.removeValue(for: id)
-        inflight[id]?.cancel()
+        inflight[id]?.task.cancel()
         inflight.removeValue(forKey: id)
     }
 
     /// 清除全部缓存（数据刷新后调用）
     func invalidateAll() {
         cache.removeAll()
-        inflight.values.forEach { $0.cancel() }
+        inflight.values.forEach { $0.task.cancel() }
         inflight.removeAll()
     }
 }

@@ -67,8 +67,22 @@ actor ClipboardStoreActor {
             record.isPlainTextTruncated = storedText.isTruncated
             try? markSyncAnchorUpdated()
             if (try? modelContext.save()) != nil {
-                let entry = ClipboardSearchIndexer.Entry(id: record.id, plainText: record.plainText, appName: record.appLocalizedName, contentHash: record.contentHash, typeRawValue: record.typeRawValue, timestamp: record.timestamp)
-                Task { await ClipboardSearchIndexer.shared.upsert(entry) }
+                let entry = ClipboardSearchIndexer.Entry(
+                    id: record.id,
+                    plainText: record.plainText,
+                    appName: record.appLocalizedName,
+                    contentHash: record.contentHash,
+                    typeRawValue: record.typeRawValue,
+                    timestamp: record.timestamp,
+                    customTitle: record.customTitle,
+                    linkTitle: record.linkTitle
+                )
+                Task {
+                    let indexed = await ClipboardSearchIndexer.shared.upsert(entry)
+                    if !indexed {
+                        await ClipboardSearchIndexer.shared.requestRebuild()
+                    }
+                }
             }
         }
     }
@@ -82,7 +96,24 @@ actor ClipboardStoreActor {
             if let title { record.linkTitle = title }
             if let iconData { record.linkIconData = iconData }
             try? markSyncAnchorUpdated()
-            try? modelContext.save()
+            if (try? modelContext.save()) != nil, title != nil {
+                let entry = ClipboardSearchIndexer.Entry(
+                    id: record.id,
+                    plainText: record.plainText,
+                    appName: record.appLocalizedName,
+                    contentHash: record.contentHash,
+                    typeRawValue: record.typeRawValue,
+                    timestamp: record.timestamp,
+                    customTitle: record.customTitle,
+                    linkTitle: record.linkTitle
+                )
+                Task {
+                    let indexed = await ClipboardSearchIndexer.shared.upsert(entry)
+                    if !indexed {
+                        await ClipboardSearchIndexer.shared.requestRebuild()
+                    }
+                }
+            }
         }
     }
 
@@ -99,8 +130,22 @@ actor ClipboardStoreActor {
                 record.customTitle = normalizedTitle?.isEmpty == false ? normalizedTitle : nil
                 try markSyncAnchorUpdated()
                 try modelContext.save()
-                let entry = ClipboardSearchIndexer.Entry(id: record.id, plainText: record.plainText, appName: record.appLocalizedName, contentHash: record.contentHash, typeRawValue: record.typeRawValue, timestamp: record.timestamp)
-                Task { await ClipboardSearchIndexer.shared.upsert(entry) }
+                let entry = ClipboardSearchIndexer.Entry(
+                    id: record.id,
+                    plainText: record.plainText,
+                    appName: record.appLocalizedName,
+                    contentHash: record.contentHash,
+                    typeRawValue: record.typeRawValue,
+                    timestamp: record.timestamp,
+                    customTitle: record.customTitle,
+                    linkTitle: record.linkTitle
+                )
+                Task {
+                    let indexed = await ClipboardSearchIndexer.shared.upsert(entry)
+                    if !indexed {
+                        await ClipboardSearchIndexer.shared.requestRebuild()
+                    }
+                }
                 NotificationCenter.default.post(
                     name: .clipboardRecordDidChange,
                     object: nil,
